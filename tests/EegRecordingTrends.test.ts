@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { BiosignalChannel, ConfigBiosignalSetup } from '@epicurrents/core/types'
 import { Log } from 'scoped-event-log'
 import EegRecording from '../src/EegRecording'
+import { eegStudy } from './eegStudy'
 import EegSpectrogramTrend from '../src/components/EegSpectrogramTrend'
 
 ;(window as unknown as { __EPICURRENTS__: unknown }).__EPICURRENTS__ = {
@@ -52,9 +53,8 @@ type Internals = {
 const makeRecording = (settings: Record<string, unknown> = {}, channels = CHANNELS) => {
     const rec = new EegRecording(
         'r',
-        channels,
-        { recordingStartTime: 0, dataUnitCount: 10, dataUnitDuration: 1 } as never,
-        { addEventListener: () => undefined } as never,
+        eegStudy(channels, { recordingStartTime: 0, dataUnitCount: 10, dataUnitDuration: 1 }),
+        () => ({ addEventListener: () => undefined }) as never,
     )
     const internals = rec as unknown as Internals
     internals._SETTINGS = {

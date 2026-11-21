@@ -5,18 +5,16 @@
  * @license    Apache-2.0
  */
 
-import { BiosignalStudyLoader, GenericBiosignalHeader } from '@epicurrents/core'
-import { MB_BYTES } from '@epicurrents/core/util'
+import { BiosignalStudyLoader } from '@epicurrents/core'
 import type {
-    BiosignalChannel,
     BiosignalConfig,
     ConfigStudyLoader,
     FileFormatImporter,
     FileFormatExporter,
     FileSystemItem,
     MemoryManager,
-    SafeObject,
     StudyContext,
+    StudyListing,
 } from '@epicurrents/core/types'
 import EegRecording from '../EegRecording'
 import type { EegResource } from '../types'
@@ -32,124 +30,6 @@ export default class EegStudyLoader extends BiosignalStudyLoader {
 
     get resourceModality () {
         return 'eeg'
-    }
-
-    async getResource (idx: number | string = -1): Promise<EegResource | null> {
-        const loaded = await super.getResource(idx)
-        if (loaded) {
-            return loaded as EegResource
-        } else if (!this._study) {
-            return null
-        }
-        // Create a new resource from the loaded study.
-        const meta = this._study.meta as {
-            channels?: BiosignalChannel[]
-            formatHeader?: SafeObject
-            header?: GenericBiosignalHeader
-        }
-        if (!this._study.name || !meta || !meta.channels || !meta.header) {
-            Log.error(
-                `Cannot construct an EEG resource from given study context; it is missing required properties.`,
-            SCOPE)
-            return null
-        }
-        const worker = this._studyImporter?.getFileTypeWorker('eeg')
-        if (!worker) {
-            Log.error(`Study loader does not have a file worker.`, SCOPE)
-            return null
-        }
-        const recording = this._createRecording(
-            this._study.name,
-            meta.channels,
-            meta.header,
-            worker,
-            this._memoryManager || undefined,
-            { formatHeader: meta.formatHeader }
-        )
-        // Check that we can display this resource within the available memory budget. Recordings
-        // whose full decoded size exceeds `maxLoadCacheSize` are loaded via the rolling 3-block
-        // cache (see `_buildDataBlocks` in `GenericSignalReader`); the resource is still openable
-        // as long as three blocks plus per-channel mutex headers fit in the budget. Only when
-        // even that minimum doesn't fit does this become a hard failure.
-        let totalSamples = 0
-        if (!window.__EPICURRENTS__?.RUNTIME) {
-            // The budget cannot be checked without the app settings, and a recording handed back in
-            // its constructed state would be opened as though it had passed. Refuse it instead.
-            Log.error(`Reference to main application runtime was not found!`, SCOPE)
-            recording.errorReason = `Application runtime not available.`
-            recording.state = 'error'
-        } else {
-            const appSettings = window.__EPICURRENTS__.RUNTIME.SETTINGS.app
-            const blockDurationCap = appSettings.dataBlockDuration ?? 3600
-            const maxCacheBytes = appSettings.maxLoadCacheSize
-            let bytesPerSecond = 0
-            for (const chan of meta.channels) {
-                totalSamples += chan.sampleCount
-                bytesPerSecond += chan.samplingRate * 4
-            }
-            // Mirror the adaptive block-duration computation in `EegRecording` and
-            // `_buildDataBlocks`: 3 blocks of `blockDuration` must fit in ~95 % of the cache.
-            const idealBlockDuration = bytesPerSecond > 0
-                ? Math.floor(maxCacheBytes * 0.95 / (3 * bytesPerSecond))
-                : blockDurationCap
-            const ROLLING_BLOCK_FLOOR = 60
-            const blockDuration = Math.max(
-                ROLLING_BLOCK_FLOOR,
-                Math.min(blockDurationCap, idealBlockDuration)
-            )
-            let rollingSamples = 0
-            for (const chan of meta.channels) {
-                rollingSamples += Math.min(
-                    chan.sampleCount,
-                    Math.ceil(3 * blockDuration * chan.samplingRate)
-                )
-            }
-            if (4 * rollingSamples > maxCacheBytes) {
-                // Even the floor-sized rolling cache won't fit. Cannot open the recording at all.
-                Log.error(
-                    [
-                        `Recording's rolling cache (${(4 * rollingSamples / MB_BYTES).toFixed(2)} MiB at ` +
-                        `${blockDuration} s blocks) exceeds maximum cache size ` +
-                        `${(maxCacheBytes / MB_BYTES).toFixed(2)} MiB.`,
-                        `Raise the app setting maxLoadCacheSize to open this recording.`
-                    ],
-                    SCOPE
-                )
-                recording.errorReason = `Rolling cache exceeds maximum memory budget.`
-                recording.state = 'error'
-            } else {
-                if (4 * totalSamples > maxCacheBytes) {
-                    Log.info(
-                        `Recording size ${(4 * totalSamples / MB_BYTES).toFixed(2)} MiB exceeds cache ` +
-                        `${(maxCacheBytes / MB_BYTES).toFixed(2)} MiB; opening via rolling cache ` +
-                        `(${blockDuration} s blocks, ` +
-                        `${(4 * rollingSamples / MB_BYTES).toFixed(2)} MiB working set).`,
-                        SCOPE
-                    )
-                }
-                recording.state = 'loaded'
-            }
-        }
-        recording.source = this._study
-        this._resources.push(recording)
-        // Clear the loaded study.
-        this._study = null
-        return recording
-    }
-
-    /**
-     * Construct the resource of a loaded study. A subclass building on the EEG recording overrides this and inherits
-     * the memory budget check and study claiming around it.
-     */
-    protected _createRecording (
-        name: string,
-        channels: BiosignalChannel[],
-        header: GenericBiosignalHeader,
-        worker: Worker,
-        memoryManager?: MemoryManager,
-        config?: BiosignalConfig
-    ): EegResource {
-        return new EegRecording(name, channels, header, worker, memoryManager, config)
     }
 
     /**
@@ -172,6 +52,70 @@ export default class EegStudyLoader extends BiosignalStudyLoader {
             }
         }
         return study
+    }
+
+    /**
+     * Construct the resource of a study, unloaded. A subclass building on the EEG recording overrides this and
+     * inherits the study checks around it; the memory budget check is the recording's own, run when it loads.
+     * @param name - Recording name.
+     * @param source - The study the recording is read from; absent for a listed recording.
+     * @param getWorker - Gives the file worker when the recording loads.
+     * @param memoryManager - The application's memory manager, if one is registered.
+     * @param config - Resource overrides.
+     */
+    protected _createRecording (
+        name: string,
+        source: StudyContext | undefined,
+        getWorker: () => Worker | null,
+        memoryManager?: MemoryManager,
+        config?: BiosignalConfig
+    ): EegResource {
+        return new EegRecording(name, source, getWorker, memoryManager, config)
+    }
+
+    /**
+     * The importer's EEG worker. A recording asks for it when it loads, not when it is created.
+     */
+    protected _getFileWorker () {
+        return this._studyImporter?.getFileTypeWorker('eeg') ?? null
+    }
+
+    createListedResource (listing: StudyListing) {
+        // Kept out of `_resources`: that list is what a read study's resource is found in by index, and a listing
+        // entered between a read and its `getResource` would take the read study's place.
+        return this._createRecording(
+            listing.name,
+            undefined,
+            () => this._getFileWorker(),
+            this._memoryManager || undefined
+        )
+    }
+
+    async getResource (idx: number | string = -1): Promise<EegResource | null> {
+        const loaded = await super.getResource(idx)
+        if (loaded) {
+            return loaded as EegResource
+        } else if (!this._study) {
+            return null
+        }
+        if (!EegRecording.isCompleteStudy(this._study)) {
+            Log.error(
+                `Cannot construct an EEG resource from given study context; it is missing required properties.`,
+            SCOPE)
+            return null
+        }
+        // Built unloaded, as a listed recording is: the loader that opened the study loads it straight after.
+        const recording = this._createRecording(
+            this._study.name,
+            this._study,
+            () => this._getFileWorker(),
+            this._memoryManager || undefined
+        )
+        recording.state = 'loaded'
+        this._resources.push(recording)
+        // Clear the loaded study.
+        this._study = null
+        return recording
     }
 
     public async loadFromDirectory (

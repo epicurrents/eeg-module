@@ -15,6 +15,7 @@ import { TrendService } from '@epicurrents/core/assets'
 import {
     calculateSignalOffsets,
     INDEX_NOT_ASSIGNED,
+    MB_BYTES,
     resolveTrendEpochLength,
     trendCoveredEnd,
 } from '@epicurrents/core/util'
@@ -24,6 +25,7 @@ import type {
     BiosignalAnnotationEvent,
     BiosignalChannel,
     BiosignalConfig,
+    BiosignalDataService,
     BiosignalMontage,
     BiosignalMontageTemplate,
     BiosignalSetup,
@@ -31,11 +33,12 @@ import type {
     BiosignalTrendType,
     ConfigBiosignalSetup,
     ConfigMapChannels,
+    ConfigStudyLoader,
     MemoryManager,
     PropertyChangeContext,
+    SafeObject,
     StudyContext,
     SourceChannel,
-    UrlAccessOptions,
 } from '@epicurrents/core/types'
 import EegEvent from './components/EegEvent'
 import EegLabel from './components/EegLabel'
@@ -109,13 +112,23 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
         ]],
     ])
     static readonly EXTRA_SETUPS = [] as ConfigBiosignalSetup[]
+    /**
+     * Whether `study` carries what a recording is built from: a name, and the channels and the header in `meta`.
+     * @param study - The study context to check.
+     */
+    static isCompleteStudy (study: StudyContext) {
+        const meta = study.meta as { channels?: unknown, header?: unknown } | undefined
+        return !!study.name && Array.isArray(meta?.channels) && !!meta?.header
+    }
     /** A shorthand for accessing EEG module settings from the global runtime. */
     protected _SETTINGS = (window.__EPICURRENTS__?.RUNTIME?.SETTINGS.modules.eeg as EegModuleSettings) || null
     /** The display view start can be optionally updated here after signals are processed and actually displayed. */
     protected _displayViewStart: number = 0
     protected _formatHeader: object | null = null
-    /** Header information for this record. */
-    protected _headers: GenericBiosignalHeader
+    /** Gives the worker the service runs on, asked for only when the recording loads. */
+    protected _getWorker: (() => Worker | null) | null
+    /** Header of the recording's file, read from the study; null until the study has been read. */
+    protected _headers: GenericBiosignalHeader | null = null
     /** Set once initial setup has added every montage the recording makes for itself; see {@link montagesReady}. */
     protected _montagesReady = false
     /**
@@ -151,78 +164,33 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
     protected _trendServiceUnavailable: string | null = null
 
     /**
-     * Create a new EegRecording.
+     * Create a new EEG recording. It starts no worker and reserves no memory: the recording is checked against the
+     * memory budget and its service is created and set up when it loads, and the signal cache is commissioned when it
+     * is first activated after that.
+     * @param name - Recording name; this will be displayed in the UI.
+     * @param source - Recording source as a study context carrying the channels and the header in `meta`; absent for a listed recording until its study is read.
+     * @param getWorker - Gives the worker for the EEG service when the recording loads; without one the load fails.
+     * @param memoryManager - Shared-memory manager; kept only while `eeg.useMemoryManager` is on.
+     * @param config - Resource overrides: `modality`, and `formatHeader` in place of the one in the study.
      */
     constructor (
         name: string,
-        channels: BiosignalChannel[],
-        header: GenericBiosignalHeader,
-        fileWorker: Worker,
+        source?: StudyContext,
+        getWorker?: () => Worker | null,
         memoryManager?: MemoryManager,
         config = {} as BiosignalConfig
     ) {
-        super(name, config?.modality || 'eeg')
+        super(name, config?.modality || 'eeg', source)
         if (!this._SETTINGS) {
             Log.error(`EEG settings not found in the global Epicurrents runtime.`, SCOPE)
         }
-        this._headers = header
+        this._getWorker = getWorker ?? null
         if (memoryManager && this._SETTINGS?.useMemoryManager) {
             this.setMemoryManager(memoryManager)
         }
         if (config.formatHeader) {
             this._formatHeader = config.formatHeader
         }
-        // Save sample counts and sampling rates (we need to pass these to the worker too).
-        for (let i=0; i<channels.length; i++) {
-            this._channels.push(new EegSourceChannel(
-                channels[i].name,
-                channels[i].label,
-                channels[i].modality,
-                i,
-                channels[i].averaged,
-                channels[i].samplingRate,
-                channels[i].unit,
-                channels[i].visible,
-                channels[i]
-            ))
-        }
-        // Raw-mode channel edits reach the plot through the resource; the montage relays its own.
-        this._relaySourceChannelChanges(this._channels)
-        // Service is set here and should only become null if the resource is destroyed.
-        this._service = new EegService(this, fileWorker, this._memoryManager || undefined)
-        // Forward reader-buffer moves to the trend worker. The trend worker's input views couple
-        // directly to the reader's SAB region, but the trend service holds no managed allocation,
-        // so a memory-manager rearrange cannot reach it through the managed-services loop — the
-        // reader service announces its own move and the recording forwards it here.
-        this._service.onPropertyChange('bufferRange', (newValue, oldValue) => {
-            const newRange = newValue as number[] | null
-            const oldRange = oldValue as number[] | null
-            if (!this._trendService || !newRange || !oldRange) {
-                return
-            }
-            const delta = newRange[0] - oldRange[0]
-            if (!delta) {
-                return
-            }
-            this._trendService.shiftInputPositions([
-                { start: oldRange[0], end: oldRange[1], delta },
-            ]).catch((e: unknown) => {
-                Log.error(`Forwarding buffer move to the trend worker failed: ${(e as Error)?.message ?? e}.`, SCOPE)
-            })
-        }, this.id)
-        // A memory-manager eviction (`freeBy` → `service.unload()`) tears the cache down without
-        // passing through this resource's own release chain, so the service's not-ready dispatch
-        // is the resource's only notification. Zero the cache status on it — resource state must
-        // never claim data the SAB no longer holds; reactivation re-establishes everything from
-        // the ACTIVATE flow, which re-runs full setup when the service is not ready.
-        this._service.onPropertyChange('isReady', (newValue) => {
-            if (!newValue) {
-                this.signalCacheStatus = [0, 0]
-            }
-        }, this.id)
-        this._startTime = header.recordingStartTime
-        this._dataDuration = header.dataUnitCount*header.dataUnitDuration
-        this._totalDuration = this._dataDuration
         // Listen to is-active changes.
         this.addEventListener(AssetEvents.ACTIVATE, () => {
             // The ACTIVATE event fires for both 'before' and 'after' phases. Skip 'before':
@@ -232,13 +200,24 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
             if (!this._isActive) {
                 return
             }
-            // The listener slot is synchronous, so the setup's failure has to be caught here or it
-            // surfaces as an unhandled rejection with the recording left half set up and nothing
-            // said about it.
-            this._completeSetup().catch((e: unknown) => {
+            if (!this._source && !this.isListed) {
+                return
+            }
+            // Activation loads a recording that has not loaded yet, and the cache is commissioned only once that load
+            // has succeeded, on a recording still active by then. The listener slot is synchronous, so the setup's
+            // failure has to be caught here or it surfaces as an unhandled rejection with the recording left half set
+            // up and nothing said about it.
+            this.load().then(async loaded => {
+                if (loaded && this._isActive) {
+                    await this._completeSetup()
+                }
+            }).catch((e: unknown) => {
                 Log.error(`Completing setup of the EEG recording failed.`, SCOPE, asError(e))
             })
         }, this.id)
+        if (source && EegRecording.isCompleteStudy(source)) {
+            this._readSource(source)
+        }
     }
     get events () {
         return super.events
@@ -854,13 +833,12 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
     }
 
     /**
-     * Apply the deployment's default + extra setups to the recording. Runs from `prepare()` so
+     * Apply the deployment's default + extra setups to the recording. Runs from the load so
      * the setups (and their `SetupDerivation` entries) are attached before the resource is
-     * activated and the SAB is sized — that lets the memory budgeter in the ACTIVATE handler
-     * count derivation slots alongside source channels.
+     * activated and the SAB is sized — that lets the activation-time memory budgeter count
+     * derivation slots alongside source channels.
      *
-     * Idempotent: `addSetup` already short-circuits on a name collision, so a second call to
-     * `prepare()` is safe.
+     * Idempotent: `addSetup` already short-circuits on a name collision, so a second load is safe.
      */
     // eslint-disable-next-line @typescript-eslint/require-await -- overrides an async base method.
     protected override async _applyDefaultSetups (): Promise<void> {
@@ -1033,13 +1011,201 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
     }
 
     /**
-     * Run the one-time setup that turns a prepared recording into a displayable one: allocate the
+     * Read the channels and the header from the study, check the recording against the memory budget, create the
+     * service and set up its worker, and attach the default setups. The setups are attached before the load resolves,
+     * so a recording that is ready has them: the cache activation requests is budgeted from their derivations, and a
+     * derivation attached after the buffer is laid out has no slot in it.
+     * @param options - Options to load with; passed to the worker, which reads the file with them.
+     */
+    protected async _load (options?: ConfigStudyLoader) {
+        const source = this._source
+        if (!source || !EegRecording.isCompleteStudy(source)) {
+            Log.error(`Cannot load the EEG recording ${this.name}; its study is missing required properties.`, SCOPE)
+            this._errorReason = 'Recording study is incomplete'
+            return false
+        }
+        if (!this._headers) {
+            this._readSource(source)
+        }
+        const refusal = this._memoryBudgetRefusal()
+        if (refusal) {
+            this._errorReason = refusal
+            return false
+        }
+        if (!this._service) {
+            const worker = this._getWorker?.() ?? null
+            if (!worker) {
+                Log.error(`Cannot load the EEG recording ${this.name}; there is no file worker for it.`, SCOPE)
+                this._errorReason = 'No file worker'
+                return false
+            }
+            const service = new EegService(this, worker, this._memoryManager || undefined)
+            this._watchService(service)
+            this._service = service
+        }
+        const duration = await this._service.setupWorker(
+            this._headers as GenericBiosignalHeader,
+            source,
+            options,
+            this._formatHeader || undefined
+        ).catch((e: unknown) => {
+            Log.error(`Error when preparing the worker for the EEG recording.`, SCOPE, asError(e))
+            return 0
+        })
+        if (!duration) {
+            // The worker's own reason, where it gave one, is logged by the service; this names what reached the
+            // recording.
+            Log.error(`Setting up the EEG recording failed: the worker reported a length of ${duration}.`, SCOPE)
+            this._errorReason = 'Setting up resource failed'
+            return false
+        }
+        this.totalDuration = duration
+        await this._applyDefaultSetups()
+        return true
+    }
+
+    /**
+     * Why the recording cannot be opened within the memory budget, or null when it can. A recording whose decoded
+     * size exceeds `maxLoadCacheSize` is opened through the rolling three-block cache (see `_buildDataBlocks` in
+     * `GenericSignalReader`), so it is refused only when even three blocks of the smallest size do not fit. The block
+     * duration mirrors the computation in {@link _completeSetup} and in the reader, which have to agree on it.
+     */
+    protected _memoryBudgetRefusal () {
+        if (!window.__EPICURRENTS__?.RUNTIME) {
+            // The budget cannot be checked without the app settings, and a recording that went unchecked would be
+            // opened as though it had passed.
+            Log.error(`Reference to main application runtime was not found!`, SCOPE)
+            return 'Application runtime not available.'
+        }
+        const appSettings = window.__EPICURRENTS__.RUNTIME.SETTINGS.app
+        const blockDurationCap = appSettings.dataBlockDuration ?? 3600
+        const maxCacheBytes = appSettings.maxLoadCacheSize
+        let totalSamples = 0
+        let bytesPerSecond = 0
+        for (const chan of this._channels) {
+            totalSamples += chan.sampleCount
+            bytesPerSecond += chan.samplingRate * 4
+        }
+        const idealBlockDuration = bytesPerSecond > 0
+            ? Math.floor(maxCacheBytes * 0.95 / (3 * bytesPerSecond))
+            : blockDurationCap
+        const ROLLING_BLOCK_FLOOR = 60
+        const blockDuration = Math.max(
+            ROLLING_BLOCK_FLOOR,
+            Math.min(blockDurationCap, idealBlockDuration)
+        )
+        let rollingSamples = 0
+        for (const chan of this._channels) {
+            rollingSamples += Math.min(
+                chan.sampleCount,
+                Math.ceil(3 * blockDuration * chan.samplingRate)
+            )
+        }
+        if (4 * rollingSamples > maxCacheBytes) {
+            Log.error(
+                [
+                    `Recording's rolling cache (${(4 * rollingSamples / MB_BYTES).toFixed(2)} MiB at ` +
+                    `${blockDuration} s blocks) exceeds maximum cache size ` +
+                    `${(maxCacheBytes / MB_BYTES).toFixed(2)} MiB.`,
+                    `Raise the app setting maxLoadCacheSize to open this recording.`
+                ],
+                SCOPE
+            )
+            return 'Rolling cache exceeds maximum memory budget.'
+        }
+        if (4 * totalSamples > maxCacheBytes) {
+            Log.info(
+                `Recording size ${(4 * totalSamples / MB_BYTES).toFixed(2)} MiB exceeds cache ` +
+                `${(maxCacheBytes / MB_BYTES).toFixed(2)} MiB; opening via rolling cache ` +
+                `(${blockDuration} s blocks, ` +
+                `${(4 * rollingSamples / MB_BYTES).toFixed(2)} MiB working set).`,
+                SCOPE
+            )
+        }
+        return null
+    }
+
+    /**
+     * Build the source channels and take the header, the format header and the durations from the study's `meta`.
+     * @param source - A study that passes {@link EegRecording.isCompleteStudy}.
+     */
+    protected _readSource (source: StudyContext) {
+        const meta = source.meta as {
+            channels: BiosignalChannel[]
+            formatHeader?: SafeObject
+            header: GenericBiosignalHeader
+        }
+        const channels = meta.channels
+        this._headers = meta.header
+        if (!this._formatHeader && meta.formatHeader) {
+            this._formatHeader = meta.formatHeader
+        }
+        // Save sample counts and sampling rates (we need to pass these to the worker too).
+        for (let i=0; i<channels.length; i++) {
+            this._channels.push(new EegSourceChannel(
+                channels[i].name,
+                channels[i].label,
+                channels[i].modality,
+                i,
+                channels[i].averaged,
+                channels[i].samplingRate,
+                channels[i].unit,
+                channels[i].visible,
+                channels[i]
+            ))
+        }
+        // Raw-mode channel edits reach the plot through the resource; the montage relays its own.
+        this._relaySourceChannelChanges(this._channels)
+        this._startTime = meta.header.recordingStartTime
+        this._dataDuration = meta.header.dataUnitCount*meta.header.dataUnitDuration
+        this._totalDuration = this._dataDuration
+    }
+
+    /**
+     * Subscribe to the two service properties the recording follows. Called once, when the service is created.
+     * @param service - The recording's service.
+     */
+    protected _watchService (service: BiosignalDataService) {
+        // Forward reader-buffer moves to the trend worker. The trend worker's input views couple
+        // directly to the reader's SAB region, but the trend service holds no managed allocation,
+        // so a memory-manager rearrange cannot reach it through the managed-services loop — the
+        // reader service announces its own move and the recording forwards it here.
+        service.onPropertyChange('bufferRange', (newValue, oldValue) => {
+            const newRange = newValue as number[] | null
+            const oldRange = oldValue as number[] | null
+            if (!this._trendService || !newRange || !oldRange) {
+                return
+            }
+            const delta = newRange[0] - oldRange[0]
+            if (!delta) {
+                return
+            }
+            this._trendService.shiftInputPositions([
+                { start: oldRange[0], end: oldRange[1], delta },
+            ]).catch((e: unknown) => {
+                Log.error(`Forwarding buffer move to the trend worker failed: ${(e as Error)?.message ?? e}.`, SCOPE)
+            })
+        }, this.id)
+        // A memory-manager eviction (`freeBy` → `service.unload()`) tears the cache down without
+        // passing through this resource's own release chain, so the service's not-ready dispatch
+        // is the resource's only notification. Zero the cache status on it — resource state must
+        // never claim data the SAB no longer holds; reactivation re-establishes everything from
+        // the ACTIVATE flow, which re-runs full setup when the service is not ready.
+        service.onPropertyChange('isReady', (newValue) => {
+            if (!newValue) {
+                this.signalCacheStatus = [0, 0]
+            }
+        }, this.id)
+    }
+
+    /**
+     * Run the one-time setup that turns a loaded recording into a displayable one: allocate the
      * shared buffer (or the JS-heap cache), start the trend service, build the montages, and fill
      * the cache with signal data.
      *
      * Idempotent: a ready service means the work is already done, and a resource that has not
-     * finished `prepare()` is not yet set up to receive it. Both callers rely on that — activation
-     * calls this on every ACTIVATE, and {@link preload} may be called on a recording that is about
+     * finished loading is not yet set up to receive it. Both callers rely on that — activation
+     * runs this after every ACTIVATE, and {@link preload} may be called on a recording that is about
      * to be activated anyway.
      */
     protected async _completeSetup (): Promise<void> {
@@ -1067,9 +1233,9 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
                 let fullSizeFloats = 0
                 let bytesPerSecond = 0
                 // Derivation cache slots participate in the budget exactly like source channels.
-                // `_derivationCacheSlots` was resolved when `_applyDefaultSetups` ran during
-                // `prepare()`, so by the time the ACTIVATE handler reaches here the setup (with
-                // its derivations) is already attached to `_setup`.
+                // `_derivationCacheSlots` was resolved when `_applyDefaultSetups` ran during the
+                // load, so by the time activation reaches here the setup (with its derivations) is
+                // already attached to `_setup`.
                 const derivationSlots = this._derivationCacheSlots()
                 for (const chan of this.channels) {
                     fullSizeFloats += chan.sampleCount
@@ -1172,7 +1338,7 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
             // Set up the dedicated trend service, connecting it to the EDF SAB.
             // Use the real worker when SAB is available, substitute otherwise.
             await this._initTrendService()
-            // Default + extra setups are applied during `prepare()` (so derivations make it
+            // Default + extra setups are applied during the load (so derivations make it
             // into the memory budget). Montages need the SAB to be in place, so they happen
             // here, after setupMutex / setupCache.
             //
@@ -1378,62 +1544,16 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
         return props
     }
 
-    async prepare (options?: UrlAccessOptions) {
-        if (!this._service || this._state === 'error') {
-            Log.error(`Cannot prepare the EEG recording, service is not available or is in error state.`, SCOPE)
-            return false
-        }
-        const response = await this._service.setupWorker(
-            this._headers,
-            this._source as StudyContext,
-            options,
-            this._formatHeader || undefined
-        ).then(response => {
-            if (response) {
-                this.totalDuration = response
-                return true
-            }
-            // There was an error when preparing the resource. The worker's own reason, where it gave
-            // one, is logged by the service; this names what reached the recording.
-            Log.error(`Setting up the EEG recording failed: the worker reported a length of ${response}.`, SCOPE)
-            this._errorReason = 'Setting up resource failed'
-            this.state = 'error'
-            return false
-        }).catch((e: unknown) => {
-            Log.error(`Error when preparing the worker for the EEG recording.`, SCOPE, asError(e))
-            this._errorReason = 'Setting up resource failed'
-            this.state = 'error'
-            return false
-        })
-        if (response) {
-            // Apply default + extra setups now, while the worker is ready but the resource is not
-            // yet active. The activation-time memory budgeter walks `_setup.derivations` (declared
-            // here) so derivation slots are sized into the SAB; if setup application waited until
-            // ACTIVATE, those derivations would arrive after the SAB is locked.
-            await this._applyDefaultSetups()
-            // Flip to 'ready' only AFTER the setups are attached, so `state === 'ready'` (which makes
-            // the resource `isReady`) truthfully implies the setups are in `_setups` — the ACTIVATE
-            // handler's `_applyDefaultMontages` needs them, otherwise it silently adds zero montages
-            // (the per-setup `continue`).
-            this.state = 'ready'
-            // The loader starts prepare() without awaiting it, and `setActiveResource` flips
-            // `isActive` without checking `isReady`, so a recording can be activated *before* it is
-            // prepared. The ACTIVATE handler then skips its one-time setup (its `state === 'ready'`
-            // guard is false at that point) and nothing retriggers it — the recording opens with zero
-            // montages, no channel offsets and no cached data, recovering only on reopen (by which
-            // time `state === 'ready'`). Now that we are finally ready, re-dispatch ACTIVATE so the
-            // setup runs; the handler's own guards make this a no-op once the service is set up.
-            if (this._isActive && !this._service?.isReady) {
-                Log.debug(`Recording activated before ready; running deferred setup.`, SCOPE)
-                this.dispatchEvent(AssetEvents.ACTIVATE, 'after')
-            }
-        }
-        return response
+    /**
+     * Load the recording; see {@link load}.
+     */
+    prepare (options?: ConfigStudyLoader) {
+        return this.load(options)
     }
 
     async preload (): Promise<boolean> {
-        if (this._state !== 'ready') {
-            Log.warn(`Cannot preload ${this.name} before it has been prepared.`, SCOPE)
+        if (!await this.load()) {
+            Log.warn(`Cannot preload ${this.name}; it did not load.`, SCOPE)
             return false
         }
         // The setup below was written for the activation path and reads as "we are active" in

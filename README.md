@@ -8,8 +8,8 @@ It carries no file-format code. A reader package decodes the bytes; this package
 
 | Export | Role |
 |---|---|
-| `EegStudyLoader` | Claims a loaded study for the EEG modality and builds an `EegRecording` from it, refusing one that cannot fit the configured memory budget. |
-| `EegRecording` | The resource: channels, setups, montages, annotations and trends, plus the activation lifecycle that allocates and fills the signal cache. |
+| `EegStudyLoader` | Claims a loaded study for the EEG modality and builds an `EegRecording` from it unloaded, or lists one whose study is read when it loads. |
+| `EegRecording` | The resource: channels, setups, montages, annotations and trends, plus the load that checks the memory budget and sets up the reader worker, and the activation that allocates and fills the signal cache. |
 | `EegService` | Commissions the reader worker and relays its messages. |
 | `EegSetup` | An electrode setup — which raw signals are which electrodes. |
 | `EegMontage`, `EegCascadeMontage` | Derived channel layouts over a setup, pinned to the `eeg-montage` worker slot. |
@@ -25,13 +25,15 @@ It carries no file-format code. A reader package decodes the bytes; this package
 
 ## Recording lifecycle
 
-A recording is built by the loader, then `prepare()`d, then activated — and the three steps are not interchangeable.
+A recording is built, loaded, then activated — and the three steps are not interchangeable.
 
-`prepare()` commissions the reader worker, learns the recording's true length from it, and attaches the default setups. The setups have to be attached here rather than at activation, because the memory budget counts the derivation slots they declare and the buffer is sized before anything can be cached into it. Only then does the state become `ready`, so that a `ready` recording is one whose setups are really in place.
+**Built.** The loader builds the recording unloaded, from a study it has read or from a listing (`createListedResource`). It starts no worker and reserves no memory, so a listed recording costs what its listing does.
 
-Activation runs `_completeSetup`: it computes the budget, allocates the shared buffer or the heap cache, starts the trend service, builds the montages and fills the cache. It is idempotent — a ready service means the work is done — which is what lets `preload()` reach the same work on a recording the user has not opened yet.
+**Loaded.** `load()` reads the channels and the header from the study, checks the recording against the memory budget, creates the service, commissions the reader worker, learns the recording's true length from it, and attaches the default setups. `loadStudy` runs it straight after a read; a listed recording runs it when it is activated, reading its study first. The setups have to be attached here rather than at activation, because the memory budget counts the derivation slots they declare and the buffer is sized before anything can be cached into it. The state becomes `ready` only when the load resolves, so a `ready` recording is one whose worker has answered and whose setups are really in place. A failure leaves `error` and a reason on the same object.
 
-**The budget is computed in three places and all three have to agree.** The loader decides whether the recording is openable at all, `_completeSetup` asks the memory manager for a float count, and the reader worker's own `_buildDataBlocks` lays the cache out inside what it was given. The block duration is derived the same way in each: three blocks of it must fit inside 95 % of `maxLoadCacheSize`, clamped to a 60-second floor and the `dataBlockDuration` cap. A layout computed against a different block size does not fit the buffer that was allocated, and the result is corrupt signal rather than an error.
+**Activated.** Activation loads a recording that has not loaded and then, once the load has succeeded on a recording still active, runs `_completeSetup`: it computes the budget, allocates the shared buffer or the heap cache, starts the trend service, builds the montages and fills the cache. It is idempotent — a ready service means the work is done — which is what lets `preload()` load a recording and reach the same work before the user has opened it.
+
+**The budget is computed in three places and all three have to agree.** The load decides whether the recording is openable at all, `_completeSetup` asks the memory manager for a float count, and the reader worker's own `_buildDataBlocks` lays the cache out inside what it was given. The block duration is derived the same way in each: three blocks of it must fit inside 95 % of `maxLoadCacheSize`, clamped to a 60-second floor and the `dataBlockDuration` cap. A layout computed against a different block size does not fit the buffer that was allocated, and the result is corrupt signal rather than an error.
 
 ## Setups, montages and channels
 

@@ -26,6 +26,7 @@ vi.mock('@epicurrents/core/assets', async (importOriginal) => ({
 }))
 
 import EegRecording from '../src/EegRecording'
+import { eegStudy } from './eegStudy'
 
 ;(window as unknown as { __EPICURRENTS__: unknown }).__EPICURRENTS__ = {
     RUNTIME: { SETTINGS: { modules: { eeg: {} }, app: {} } },
@@ -46,9 +47,8 @@ type Internals = {
 const makeRecording = () => {
     const rec = new EegRecording(
         'r',
-        CHANNELS,
-        { recordingStartTime: 0, dataUnitCount: 10, dataUnitDuration: 1 } as never,
-        { addEventListener: () => undefined } as never,
+        eegStudy(CHANNELS, { recordingStartTime: 0, dataUnitCount: 10, dataUnitDuration: 1 }),
+        () => ({ addEventListener: () => undefined }) as never,
     )
     // A cache backed by shared memory, which is what lets the trend service be set up at all.
     Object.defineProperty(rec, 'dataCache', { value: { buffer: new ArrayBuffer(8) } })

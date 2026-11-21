@@ -1,28 +1,28 @@
 /**
  * Unit tests for EegStudyLoader: the modality claim every EEG loading path has to make, and the
- * memory-budget decision that says whether a recording can be opened at all.
+ * recordings it builds, unloaded, from a read study or from a listing.
  * @package    epicurrents/eeg-module
  * @copyright  2026 Sampsa Lohi
  * @license    Apache-2.0
  */
 
-import { beforeEach, describe, expect, test } from 'vitest'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { StudyContext } from '@epicurrents/core/types'
 import EegStudyLoader from '../src/loader/EegStudyLoader'
 
 const MB = 1024*1024
 
-const setRuntime = (maxLoadCacheSize: number | null, dataBlockDuration = 3600) => {
-    ;(window as unknown as { __EPICURRENTS__: unknown }).__EPICURRENTS__ = maxLoadCacheSize === null
-        ? undefined
-        : { RUNTIME: { SETTINGS: { modules: { eeg: {} }, app: { maxLoadCacheSize, dataBlockDuration } } } }
+const setRuntime = (maxLoadCacheMiB: number) => {
+    ;(window as unknown as { __EPICURRENTS__: unknown }).__EPICURRENTS__ = {
+        RUNTIME: { SETTINGS: { modules: { eeg: {} }, app: { maxLoadCacheSize: maxLoadCacheMiB*MB } } },
+    }
 }
 
-const makeLoader = () => {
+const worker = { addEventListener: () => undefined }
+
+const makeLoader = (getFileTypeWorker = vi.fn((_type: string) => worker as unknown)) => {
     const loader = new EegStudyLoader('n', ['eeg'], {} as never)
-    ;(loader as unknown as { _studyImporter: unknown })._studyImporter = {
-        getFileTypeWorker: () => ({ addEventListener: () => undefined }),
-    }
+    ;(loader as unknown as { _studyImporter: unknown })._studyImporter = { getFileTypeWorker }
     return loader
 }
 
@@ -40,7 +40,7 @@ const studyOf = (channels: number, seconds: number, samplingRate = 256) => ({
 })
 
 describe('EegStudyLoader modality claim', () => {
-    beforeEach(() => setRuntime(1024*MB))
+    beforeEach(() => setRuntime(1024))
 
     test('reports the EEG modality', () => {
         expect(makeLoader().resourceModality).toBe('eeg')
@@ -83,60 +83,74 @@ describe('EegStudyLoader modality claim', () => {
     })
 })
 
-describe('EegStudyLoader memory budget', () => {
-    const load = async (study: unknown, cacheMiB: number | null, blockCap = 3600) => {
-        setRuntime(cacheMiB === null ? null : cacheMiB*MB, blockCap)
-        const loader = makeLoader()
+describe('EegStudyLoader resource construction', () => {
+    beforeEach(() => setRuntime(100))
+
+    const build = async (study: unknown, getFileTypeWorker?: ReturnType<typeof vi.fn>) => {
+        const loader = makeLoader(getFileTypeWorker)
         ;(loader as unknown as { _study: unknown })._study = study
-        return await loader.getResource()
+        return { loader, recording: await loader.getResource() }
     }
 
-    test('a recording that fits whole is loaded', async () => {
-        // One channel, 100 s at 256 Hz — 100 kB of floats.
-        const recording = await load(studyOf(1, 100), 100)
+    test('builds a recording from the read study, unloaded, for the opening load to finish', async () => {
+        const { recording } = await build(studyOf(2, 100))
         expect(recording?.state).toBe('loaded')
+        expect(recording?.channels).toHaveLength(2)
     })
 
-    test('a recording too large to hold whole is still loaded, through the rolling cache', async () => {
-        // 32 channels of 24 h is far past a 64 MiB budget, but three blocks of it are not.
-        const recording = await load(studyOf(32, 24*3600), 64)
-        expect(recording?.state).toBe('loaded')
-    })
-
-    test('a recording whose rolling cache cannot fit is refused with a reason', async () => {
-        // The floor is three 60 s blocks per channel, so a budget under that cannot open the recording
-        // at any block size, and the refusal has to name itself rather than opening an empty view.
-        const recording = await load(studyOf(64, 24*3600), 1)
-        expect(recording?.state).toBe('error')
-        expect(recording?.errorReason).toContain('memory budget')
-    })
-
-    test('the block cap bounds the working set of a recording that would otherwise fit whole', async () => {
-        // A generous budget stops growing the block at the configured ceiling rather than at the
-        // recording length, which is what keeps the two sides of the cache agreeing.
-        const recording = await load(studyOf(4, 8*3600), 512, 600)
-        expect(recording?.state).toBe('loaded')
+    test('asks for no worker until the recording loads', async () => {
+        // The budget check runs at load too, so a recording too large for the cache is built all the same and
+        // refused when it loads, which is when it is opened.
+        const getFileTypeWorker = vi.fn((_type: string) => worker as unknown)
+        await build(studyOf(64, 24*3600), getFileTypeWorker)
+        expect(getFileTypeWorker).not.toHaveBeenCalled()
     })
 
     test('a study missing its channels or header yields no resource', async () => {
-        expect(await load({ name: 's', files: [], meta: { header: {} } }, 100)).toBeNull()
-        expect(await load({ name: 's', files: [], meta: { channels: [] } }, 100)).toBeNull()
-        expect(await load({ files: [], meta: studyOf(1, 10).meta }, 100)).toBeNull()
-    })
-
-    test('no application runtime refuses the recording rather than handing back an unchecked one', async () => {
-        // The budget cannot be checked without the app settings, and a recording returned in its
-        // constructed state would be opened as though it had passed.
-        const recording = await load(studyOf(1, 100), null)
-        expect(recording?.state).toBe('error')
-        expect(recording?.errorReason).toContain('runtime')
+        expect((await build({ name: 's', files: [], meta: { header: {} } })).recording).toBeNull()
+        expect((await build({ name: 's', files: [], meta: { channels: [] } })).recording).toBeNull()
+        expect((await build({ files: [], meta: studyOf(1, 10).meta })).recording).toBeNull()
     })
 
     test('the loaded study is cleared, so a second call does not build the same resource twice', async () => {
-        setRuntime(100*MB)
-        const loader = makeLoader()
-        ;(loader as unknown as { _study: unknown })._study = studyOf(1, 100)
-        expect(await loader.getResource()).not.toBeNull()
+        const { loader, recording } = await build(studyOf(1, 100))
+        expect(recording).not.toBeNull()
         expect(await loader.getResource()).toBeNull()
+    })
+
+    test('keeps the recording it built for a later lookup', async () => {
+        const { loader, recording } = await build(studyOf(1, 100))
+        expect((loader as unknown as { _resources: unknown[] })._resources).toEqual([recording])
+    })
+})
+
+describe('EegStudyLoader listing', () => {
+    beforeEach(() => setRuntime(100))
+
+    test('lists a recording that has read nothing and asked for no worker', () => {
+        const getFileTypeWorker = vi.fn((_type: string) => worker as unknown)
+        const recording = makeLoader(getFileTypeWorker)
+            .createListedResource({ loader: 'eeg/url', name: 'Listed', source: 'blob:eeg' })
+        expect(recording.name).toBe('Listed')
+        expect(recording.modality).toBe('eeg')
+        expect(recording.source).toBeNull()
+        expect(recording.channels).toHaveLength(0)
+        expect(getFileTypeWorker).not.toHaveBeenCalled()
+    })
+
+    test('keeps a listed recording out of the list a read study is found in by index', () => {
+        // A listing entered between a read and its `getResource` would otherwise take the read study's place.
+        const loader = makeLoader()
+        loader.createListedResource({ loader: 'eeg/url', name: 'Listed', source: 'blob:eeg' })
+        expect((loader as unknown as { _resources: unknown[] })._resources).toEqual([])
+    })
+
+    test('gives the listed recording the EEG worker once it asks', () => {
+        const getFileTypeWorker = vi.fn((_type: string) => worker as unknown)
+        const recording = makeLoader(getFileTypeWorker)
+            .createListedResource({ loader: 'eeg/url', name: 'Listed', source: 'blob:eeg' })
+        const getWorker = (recording as unknown as { _getWorker: () => unknown })._getWorker
+        expect(getWorker()).toBe(worker)
+        expect(getFileTypeWorker).toHaveBeenCalledWith('eeg')
     })
 })

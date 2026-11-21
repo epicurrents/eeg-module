@@ -67,24 +67,29 @@ A new modality module mirrors this shape: a `<Modality>Recording` extending `Gen
 
 ### EegStudyLoader → EegRecording creation
 
-`EegStudyLoader.getResource(idx)` is called by `Epicurrents.loadStudy()`. It:
-1. Extracts `channels`, `header` (already parsed by the importer, e.g. `EdfImporter` from `@epicurrents/edf-reader`), and `formatHeader` from `study.meta`
-2. Gets the format worker (`_studyImporter.getFileTypeWorker('eeg')`)
-3. Constructs `new EegRecording(name, channels, header, worker, memoryManager, config)` — the recording owns the worker from this point
-4. Checks the recording against the memory budget and sets the state accordingly: `loaded` when it fits whole or through the rolling cache, `error` with a reason when even the floor-sized rolling cache does not
-5. Clears `_study`, so a second call builds nothing rather than a duplicate resource
+`EegStudyLoader` builds a recording unloaded on both routes, through `_createRecording(name, source, getWorker, memoryManager, config)`, which a subclass building on the EEG recording overrides:
 
-**Every exit from that check must set a state.** A recording handed back in its constructed state (`added`) is opened as though it had passed the budget check, including when the application runtime is absent and the check could not run at all.
+- **From a read study.** `getResource(idx)`, called by `Epicurrents.loadStudy()`, refuses a study that `EegRecording.isCompleteStudy` rejects (no name, or no `channels` or `header` in `meta`, as the importer writes them — e.g. `EdfImporter` from `@epicurrents/edf-reader`), builds the recording from it with state `loaded`, keeps it in `_resources` and clears `_study`, so a second call builds nothing rather than a duplicate resource.
+- **From a listing.** `createListedResource(listing)`, called by `Epicurrents.listStudy()`, builds one with no study. It stays out of `_resources`: that list is where `loadStudy` finds a read study's resource by index, and a listing entered between a read and its `getResource` would take the read study's place.
+
+Neither asks for the format worker. The recording is given `() => _studyImporter.getFileTypeWorker('eeg')` and calls it when it loads.
 
 The three loading entry points — `loadFromFile`, `loadFromUrl`, `loadFromDirectory` — each claim the loaded study for the modality through `_claimAsEeg`, which restamps **every** file marked `signal` as `eeg`, not just the first. The importers are modality-agnostic, so without the claim a service looking its data file up by modality finds nothing; claiming only the first presents a directory-spanning study to the service as whichever member sorted first.
 
-### EegRecording activation lifecycle
+### EegRecording load and activation lifecycle
 
-`prepare()` is called externally (by `Epicurrents.loadStudy`) after `getResource`. It commissions `EegService.setupWorker(header, study, options, formatHeader)` → sends `setup-worker` to the format worker → the worker sets up the study from the parsed header and URL. The worker returns the recording length → `prepare()` sets `totalDuration`, applies the default setups through `_applyDefaultSetups`, and only then sets `state = 'ready'`.
+The constructor reads the channels, the header and the durations from a study it is given, and wires the ACTIVATE listener; it creates no service. `load()` runs `_load`, which:
+1. Refuses an incomplete study, and reads the study of a listed recording, which core's lifecycle has just fetched
+2. Checks the recording against the memory budget (`_memoryBudgetRefusal`): it fails with a reason when even the floor-sized rolling cache does not fit, and when the application runtime is absent and the check could not run at all
+3. Asks for the worker, creates the `EegService` and subscribes to its `bufferRange` and `isReady` properties (`_watchService`)
+4. Commissions `EegService.setupWorker(header, study, options, formatHeader)` → sends `setup-worker` to the format worker → the worker sets up the study from the parsed header and URL, and returns the recording length
+5. Sets `totalDuration` and applies the default setups through `_applyDefaultSetups`
 
-**That order is the contract, in both directions.** The setups have to be attached during `prepare()` because the activation-time budget walks `_setup.derivations` to size their cache slots into the buffer, and a derivation declared after the buffer is locked gets no slot. And `state` has to flip after them, so that `ready` — which is what makes the resource `isReady` — truthfully implies the setups are in `_setups`; otherwise `_applyDefaultMontages` finds no setup to key on and silently adds zero montages.
+Core's lifecycle sets `state = 'ready'` once `_load` resolves true, and `error` with the reason `_load` gave otherwise. `prepare()` is `load()`.
 
-`prepare()` also re-dispatches ACTIVATE when it finds the recording already active but its service not ready. The loader starts `prepare()` without awaiting it and `setActiveResource` does not check `isReady`, so a recording can be activated before it is prepared; the activation handler's own `state === 'ready'` guard is false at that point and nothing else would retrigger it, leaving the recording open with no montages, no channel offsets and no data until it is reopened.
+**That order is the contract, in both directions.** The setups have to be attached during the load because the activation-time budget walks `_setup.derivations` to size their cache slots into the buffer, and a derivation declared after the buffer is locked gets no slot. And `ready` has to follow them, so that `ready` — which is what makes the resource `isReady` — truthfully implies the setups are in `_setups`; otherwise `_applyDefaultMontages` finds no setup to key on and silently adds zero montages.
+
+**Activation loads before it commissions anything.** The ACTIVATE listener calls `load()`, which shares a load already running, and runs `_completeSetup` once it resolves true on a recording still active. `setActiveResource` flips `isActive` before the resource has loaded, so a listener that ran the setup straight away would find no ready recording and nothing would retrigger it, leaving the recording open with no montages, no channel offsets and no data until it is reopened.
 
 Activation and `preload()` both run `_completeSetup`, which:
 1. Computes the memory budget and requests it (`requestMemory(totalMem)`), or sets up the JS-heap `BiosignalCache` when there is no memory manager
@@ -95,13 +100,13 @@ Activation and `preload()` both run `_completeSetup`, which:
 
 `montagesReady` is what a viewer waits on before treating the montage list as whole. A subclass overriding `_applyDefaultMontages` decides which montages it makes, as `PsgRecording` replaces the 10-20 defaults with one montage of its own, so the number of montages a recording ends up with cannot be derived from the EEG settings. The flag is set once and never reset.
 
-It is idempotent — a ready service means the work is done, and a recording that has not finished `prepare()` is not set up to receive it. `preload()` exists to move that cost to a moment where the user is looking at something else, and reads the resulting state back off the resource rather than returning its own guard's narrowing, which would report success for a failed allocation.
+It is idempotent — a ready service means the work is done, and a recording that has not finished loading is not set up to receive it. `preload()` exists to move that cost to a moment where the user is looking at something else: it loads the recording, and refuses when the load fails, then runs the setup and reads the resulting state back off the resource rather than returning its own guard's narrowing, which would report success for a failed allocation.
 
 A failure at step 1 sets the error state and deactivates the recording **only when it was actually active**: a failed preload is already inactive, and assigning `false` again dispatches DEACTIVATE and begins unloading a resource that was never up.
 
 ### The memory budget is computed in three places
 
-`_completeSetup` asks the memory manager for a float count; `EegStudyLoader.getResource` decides whether the recording is openable at all; the reader worker's `_buildDataBlocks` lays the cache out inside what it was given. **All three derive the block duration the same way** — three blocks of it must fit inside 95 % of `maxLoadCacheSize`, clamped to a 60-second floor and the `dataBlockDuration` cap — and a layout computed against a different block size does not fit the buffer that was allocated. The failure is corrupt signal, not an error.
+`_completeSetup` asks the memory manager for a float count; `_memoryBudgetRefusal` decides at load whether the recording is openable at all; the reader worker's `_buildDataBlocks` lays the cache out inside what it was given. **All three derive the block duration the same way** — three blocks of it must fit inside 95 % of `maxLoadCacheSize`, clamped to a 60-second floor and the `dataBlockDuration` cap — and a layout computed against a different block size does not fit the buffer that was allocated. The failure is corrupt signal, not an error.
 
 The count is `6` (a lock cell plus five mutex meta fields, which must track the set in `BiosignalMutex`) plus, per source channel *and per derivation cache slot*, its sample allocation plus `BiosignalMutex.SIGNAL_DATA_POS` header floats. Allocation is the channel's full sample count when the whole recording fits the budget, and `min(sampleCount, ceil(3 × blockDuration × samplingRate))` when it does not. Leaving the derivation slots out allocates a buffer the worker then overruns.
 

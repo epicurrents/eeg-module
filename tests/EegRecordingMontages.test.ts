@@ -10,6 +10,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { BiosignalChannel } from '@epicurrents/core/types'
 import EegRecording from '../src/EegRecording'
+import { eegStudy } from './eegStudy'
 import EegMontage from '../src/components/EegMontage'
 
 ;(window as unknown as { __EPICURRENTS__: unknown }).__EPICURRENTS__ = {
@@ -27,9 +28,8 @@ const SETUP = 'default:10-20'
 const makeRecording = () => {
     const rec = new EegRecording(
         'r',
-        CHANNELS,
-        { recordingStartTime: 0, dataUnitCount: 10, dataUnitDuration: 1 } as never,
-        { addEventListener: () => undefined } as never,
+        eegStudy(CHANNELS, { recordingStartTime: 0, dataUnitCount: 10, dataUnitDuration: 1 }),
+        () => ({ addEventListener: () => undefined }) as never,
     )
     const internals = rec as unknown as Record<string, unknown>
     internals._SETTINGS = {

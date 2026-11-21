@@ -362,9 +362,11 @@ export class GenericBiosignalResource {
     _labels: any[] = []
     _interruptions: Set<any> = new Set()
     id: string | number = -1
-    state: string = 'new'
-    errorReason: string | null = null
-    source: any = null
+    _state: string = 'added'
+    _errorReason = ''
+    _source: any = null
+    _listing: any = null
+    _loadRun: Promise<boolean> | null = null
     montages: any[] = []
     // Additional internal properties sometimes accessed by the EEG module
     _mutexProps: any = null
@@ -383,11 +385,78 @@ export class GenericBiosignalResource {
     _trustedInterruptions: any = null
     _isPreloading = false
     _samplingRate: number | null = null
-    constructor(name: string, modality: string) {
+    constructor(name: string, modality: string, source?: any) {
         this.name = name
         this.modality = modality
+        if (source) {
+            this._source = source
+        }
     }
     get dataDuration() { return this._dataDuration }
+    get errorReason() { return this._errorReason }
+    set errorReason(value: string) { this._errorReason = value }
+    get isListed() { return this._listing !== null && this._state === 'added' }
+    get source() { return this._source }
+    set source(value: any) { this._source = value }
+    get state() { return this._state }
+    set state(value: string) { this._state = value }
+    // The load contract of core's `GenericResource`, kept to what the EEG recording relies on: one shared run, a
+    // listed resource reading its study first, `ready` set by the run once `_load` succeeds, and a failure keeping
+    // the reason `_load` gave.
+    _failLoad(reason: string) {
+        if (!this._errorReason) {
+            this._errorReason = reason
+        }
+        this.state = 'error'
+    }
+    async _load(options?: any): Promise<boolean> { return this.prepare(options) }
+    async _runLoad(options?: any): Promise<boolean> {
+        try {
+            this.state = 'loading'
+            if (!this._source && this._listing) {
+                const study = await this._listing.readStudy()
+                if (!study) {
+                    this._failLoad('Reading the study failed')
+                    return false
+                }
+                this.source = study
+            }
+            const loaded = await this._load({ ...this._listing?.options, ...options })
+            if (!loaded || this._state === 'error') {
+                this._failLoad('Loading the study failed')
+                return false
+            }
+            this.state = 'ready'
+            return true
+        } catch {
+            this._failLoad('Loading the study failed')
+            return false
+        }
+    }
+    load(options?: any): Promise<boolean> {
+        if (this._loadRun) {
+            return this._loadRun
+        }
+        if (this._state === 'ready') {
+            return Promise.resolve(true)
+        }
+        if (this._state === 'error' || this._state === 'destroyed') {
+            return Promise.resolve(false)
+        }
+        const run = this._runLoad(options)
+        this._loadRun = run
+        void run.finally(() => {
+            if (this._loadRun === run) {
+                this._loadRun = null
+            }
+        })
+        return run
+    }
+    async prepare(..._args: any[]) {
+        this.state = 'ready'
+        return true
+    }
+    setListing(listing: any) { this._listing = listing }
     get setup() { return this._setup }
     set setup(value: any) { this._setup = value }
     get signalCacheStatus() { return this._signalCacheStatus }

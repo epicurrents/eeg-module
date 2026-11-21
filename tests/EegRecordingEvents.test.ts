@@ -9,6 +9,7 @@
 import { beforeEach, describe, expect, test } from 'vitest'
 import type { BiosignalAnnotationEvent } from '@epicurrents/core/types'
 import EegRecording from '../src/EegRecording'
+import { eegStudy } from './eegStudy'
 
 ;(window as unknown as { __EPICURRENTS__: unknown }).__EPICURRENTS__ = {
     RUNTIME: { SETTINGS: { modules: { eeg: {} }, app: {} } },
@@ -17,12 +18,14 @@ import EegRecording from '../src/EegRecording'
 const makeRecording = (events: { ignorePatterns?: string[], convertPatterns?: unknown[] } = {}) => {
     const rec = new EegRecording(
         'r',
-        [{
-            name: 'C3', label: 'C3', modality: 'eeg', averaged: false,
-            samplingRate: 256, unit: 'uV', visible: true, sampleCount: 100,
-        }] as never,
-        { recordingStartTime: 0, dataUnitCount: 10, dataUnitDuration: 1 } as never,
-        { addEventListener: () => undefined } as never,
+        eegStudy(
+            [{
+                name: 'C3', label: 'C3', modality: 'eeg', averaged: false,
+                samplingRate: 256, unit: 'uV', visible: true, sampleCount: 100,
+            }],
+            { recordingStartTime: 0, dataUnitCount: 10, dataUnitDuration: 1 },
+        ),
+        () => ({ addEventListener: () => undefined }) as never,
     )
     ;(rec as unknown as { _SETTINGS: unknown })._SETTINGS = {
         events: { ignorePatterns: events.ignorePatterns ?? [], convertPatterns: events.convertPatterns ?? [] },

@@ -1,7 +1,7 @@
 /**
  * Unit tests for the memory budget `_completeSetup` requests, and for the setup path's failure
  * handling. The block duration derived here is computed a second time inside the reader worker and a
- * third time by the study loader, and all three have to agree: a layout computed against a different
+ * third time by the budget check the load runs, and all three have to agree: a layout computed against a different
  * block size does not fit the buffer that was allocated, which corrupts signal rather than erroring.
  * @package    epicurrents/eeg-module
  * @copyright  2026 Sampsa Lohi
@@ -11,6 +11,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import type { BiosignalChannel } from '@epicurrents/core/types'
 import EegRecording from '../src/EegRecording'
+import { eegStudy } from './eegStudy'
 
 const MB = 1024*1024
 /** Lock cell plus the five mutex meta fields, as the budget counts them. */
@@ -31,14 +32,14 @@ const channelsOf = (count: number, seconds: number, samplingRate = 256) =>
     })) as unknown as BiosignalChannel[]
 
 /**
- * A prepared, inactive recording whose setup is ready to run under a memory manager, with the
+ * A loaded, inactive recording whose setup is ready to run under a memory manager, with the
  * allocation request captured rather than served.
  */
 const preparedRecording = (channels: BiosignalChannel[]) => {
     const rec = new EegRecording(
-        'r', channels,
-        { recordingStartTime: 0, dataUnitCount: 100, dataUnitDuration: 1 } as never,
-        { addEventListener: () => undefined } as never,
+        'r',
+        eegStudy(channels, { recordingStartTime: 0, dataUnitCount: 100, dataUnitDuration: 1 }),
+        () => ({ addEventListener: () => undefined }) as never,
     )
     const requestMemory = vi.fn().mockResolvedValue(true)
     const internals = rec as unknown as Record<string, unknown>
@@ -94,7 +95,7 @@ describe('memory budget', () => {
 
     test('the block duration has a floor, so a small budget still gets a workable block', async () => {
         // The floor deliberately overruns a tiny budget rather than allocating a block too short to
-        // render a page from; the study loader is what refuses such a recording up front.
+        // render a page from; the budget check the load runs is what refuses such a recording.
         setRuntime(1*MB)
         const channels = channelsOf(32, 24*3600)
         expect(await requestedFloats(channels))
@@ -163,8 +164,8 @@ describe('the budget as a property rather than a formula', () => {
 
     test('the floor deliberately overruns a budget too small for it', async () => {
         // The one case where the budget is knowingly exceeded: a block shorter than 60 s is too short
-        // to render a page from, so the allocation asks for more than the cache holds and the study
-        // loader is what refuses such a recording up front. Asserting it rather than leaving it
+        // to render a page from, so the allocation asks for more than the cache holds and the load is
+        // what refuses such a recording, before any of this runs. Asserting it rather than leaving it
         // implicit keeps the overrun a decision rather than a bug nobody noticed.
         expect(await fitsBudget(channelsOf(32, 24*3600), 1)).toBe(false)
     })
@@ -238,7 +239,7 @@ describe('setup failure handling', () => {
         expect(requestMemory).not.toHaveBeenCalled()
     })
 
-    test('setup does not run on a recording that is not prepared', async () => {
+    test('setup does not run on a recording that has not loaded', async () => {
         setRuntime(100*MB)
         const { rec, requestMemory, internals } = preparedRecording(channelsOf(1, 100))
         internals._state = 'added'
@@ -246,11 +247,12 @@ describe('setup failure handling', () => {
         expect(requestMemory).not.toHaveBeenCalled()
     })
 
-    test('preload refuses a recording that has not been prepared', async () => {
+    test('preload refuses a recording whose load failed, and sets nothing up', async () => {
         setRuntime(100*MB)
-        const { rec, internals } = preparedRecording(channelsOf(1, 100))
-        internals._state = 'added'
+        const { rec, requestMemory, internals } = preparedRecording(channelsOf(1, 100))
+        internals._state = 'error'
         expect(await rec.preload()).toBe(false)
+        expect(requestMemory).not.toHaveBeenCalled()
     })
 
     test('preload reports the failure that setup recorded rather than its own guard', async () => {

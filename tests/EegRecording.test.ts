@@ -5,6 +5,7 @@
 
 import { beforeEach, describe, expect, it, test, vi } from 'vitest'
 import EegRecording from '../src/EegRecording'
+import { eegStudy } from './eegStudy'
 
 // `window.__EPICURRENTS__.RUNTIME.SETTINGS.modules.eeg` is read in EegRecording's
 // constructor. The cache-lifecycle tests below need `_SETTINGS.unloadOnClose` to
@@ -30,6 +31,9 @@ import EegRecording from '../src/EegRecording'
     },
 }
 
+/** Let the microtasks and timers queued so far run. */
+const flush = () => new Promise(resolve => setTimeout(resolve, 0))
+
 describe('EegRecording', () => {
     test('addSetup returns created setup and duplicate call returns existing (or errors if bug present)', () => {
         const header: any = { recordingStartTime: 0, dataUnitCount: 10, dataUnitDuration: 1 }
@@ -39,7 +43,7 @@ describe('EegRecording', () => {
         }]
         // fake worker
         const worker: any = { addEventListener: () => {} }
-        const rec = new EegRecording('r', channels, header, worker)
+        const rec = new EegRecording('r', eegStudy(channels, header), () => worker)
         const setupConfig: any = { name: 's1' }
         const s1 = rec.addSetup(setupConfig, channels)
         expect(s1).not.toBeNull()
@@ -67,7 +71,7 @@ describe('EegRecording', () => {
 
         describe('isActive setter — synchronous _isActive flip when unloadOnClose=true', () => {
             it('flips isActive to false synchronously, before unload() resolves', () => {
-                const rec = new EegRecording('r', makeChannels(), makeHeader(), makeWorker())
+                const rec = new EegRecording('r', eegStudy(makeChannels(), makeHeader()), makeWorker)
                 // Set the conditions that route through the EegRecording-specific
                 // setter branch (not super.isActive). Both must be true:
                 ;(rec as any)._SETTINGS = { unloadOnClose: true }
@@ -98,7 +102,7 @@ describe('EegRecording', () => {
             })
 
             it('handler-thrown unload rejection does not throw out of the setter', async () => {
-                const rec = new EegRecording('r', makeChannels(), makeHeader(), makeWorker())
+                const rec = new EegRecording('r', eegStudy(makeChannels(), makeHeader()), makeWorker)
                 ;(rec as any)._SETTINGS = { unloadOnClose: true }
                 ;(rec as any)._service = { isReady: true }
                 ;(rec as any)._isActive = true
@@ -118,7 +122,7 @@ describe('EegRecording', () => {
 
         describe('addMontage — cache setup awaited before montages property change', () => {
             it('does not dispatch the montages property change until setupServiceWithInputMutex resolves', async () => {
-                const rec = new EegRecording('r', makeChannels(), makeHeader(), makeWorker())
+                const rec = new EegRecording('r', eegStudy(makeChannels(), makeHeader()), makeWorker)
                 // Bypass the "buffer initialized" guard so we don't have to
                 // wire up a full mutex.
                 ;(rec as any)._service = { bufferRangeStart: 0 }
@@ -159,7 +163,7 @@ describe('EegRecording', () => {
             })
 
             it('falls back to setupServiceWithCache and still awaits before publishing', async () => {
-                const rec = new EegRecording('r', makeChannels(), makeHeader(), makeWorker())
+                const rec = new EegRecording('r', eegStudy(makeChannels(), makeHeader()), makeWorker)
                 // No mutex props, so the cache branch runs instead.
                 ;(rec as any)._service = { bufferRangeStart: -1 }
                 ;(rec as any)._mutexProps = null
@@ -200,7 +204,7 @@ describe('EegRecording', () => {
                 vi.restoreAllMocks()
             })
             it('addMontage skips wiring with no mutex/cache, then activation commissions the montage', async () => {
-                const rec = new EegRecording('r', makeChannels(), makeHeader(), makeWorker())
+                const rec = new EegRecording('r', eegStudy(makeChannels(), makeHeader()), makeWorker)
                 ;(rec as any)._service = { bufferRangeStart: -1 }
                 ;(rec as any)._mutexProps = null
                 ;(rec as any)._cacheProps = null
@@ -233,7 +237,7 @@ describe('EegRecording', () => {
             })
 
             it('wires to the JS-heap cache when no mutex is present', async () => {
-                const rec = new EegRecording('r', makeChannels(), makeHeader(), makeWorker())
+                const rec = new EegRecording('r', eegStudy(makeChannels(), makeHeader()), makeWorker)
                 ;(rec as any)._service = { bufferRangeStart: -1 }
                 ;(rec as any)._mutexProps = null
                 ;(rec as any)._cacheProps = null
@@ -272,7 +276,7 @@ describe('EegRecording', () => {
                         }
                     })
 
-                const rec = new EegRecording('r', makeChannels(), makeHeader(), makeWorker())
+                const rec = new EegRecording('r', eegStudy(makeChannels(), makeHeader()), makeWorker)
                 addSpy.mockRestore()
 
                 // The handler must have been registered for the 'activate' event.
@@ -308,8 +312,10 @@ describe('EegRecording', () => {
                 // before we observe the spy.
                 ;(EegRecording as any).EVENTS = (EegRecording as any).EVENTS ?? { INITIAL_SETUP: 'initial-setup' }
                 // The listener slot is synchronous, so the handler returns nothing and has to carry
-                // its own rejection handling; a throw from the setup must not escape it.
+                // its own rejection handling; a throw from the setup must not escape it. The setup
+                // runs once the load has answered, which for a ready recording is the next microtask.
                 expect(activateCb!.call(rec)).toBeUndefined()
+                await flush()
                 expect(dispatchSpy).toHaveBeenCalled()
             })
 
@@ -322,10 +328,11 @@ describe('EegRecording', () => {
                             captured[ev] = cb as (...args: unknown[]) => unknown
                         }
                     })
-                const rec = new EegRecording('r', makeChannels(), makeHeader(), makeWorker())
+                const rec = new EegRecording('r', eegStudy(makeChannels(), makeHeader()), makeWorker)
                 addSpy.mockRestore()
 
                 ;(rec as any)._isActive = true
+                ;(rec as any)._state = 'ready'
                 const failure = new Error('setup blew up')
                 const completeSpy = vi.spyOn(rec as any, '_completeSetup')
                     .mockImplementation(() => Promise.reject(failure))
@@ -335,9 +342,8 @@ describe('EegRecording', () => {
                 // Nothing is returned for the caller to attach a handler to, so an uncaught
                 // rejection here would surface as an unhandled one with the recording half set up.
                 expect(captured['activate']!.call(rec)).toBeUndefined()
+                await flush()
                 expect(completeSpy).toHaveBeenCalled()
-                await Promise.resolve()
-                await Promise.resolve()
                 expect(logSpy).toHaveBeenCalled()
                 expect(logSpy.mock.calls[0][2]).toBe(failure)
             })
