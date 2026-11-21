@@ -73,7 +73,7 @@ const EegSettings: EegModuleSettings = {
     ],
     filterChannelTypes: {
         eeg: ['highpass', 'lowpass', 'notch'],
-        ekg: ['notch'],
+        ekg: ['highpass', 'lowpass', 'notch'],
         eog: ['highpass', 'lowpass', 'notch'],
     },
     filterPaddingSeconds: 10,
