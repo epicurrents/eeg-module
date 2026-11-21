@@ -258,6 +258,17 @@ describe('activation', () => {
         expect(complete).toHaveBeenCalledTimes(1)
     })
 
+    test('commissions the cache of a loaded recording within the activation itself', () => {
+        const { activate, complete, recording } = withActivation(
+            () => new EegRecording('r', studyOf(1, 100), () => worker)
+        )
+        ;(recording as unknown as { _state: string })._state = 'ready'
+        // No await: the plot requests signals as soon as the recording is active, and the setup has to reach the
+        // worker before that request does.
+        activate()
+        expect(complete).toHaveBeenCalledTimes(1)
+    })
+
     test('leaves the setup of a recording deactivated while it loaded', async () => {
         let answer = (_length: number) => undefined as void
         vi.spyOn(EegService.prototype, 'setupWorker').mockReturnValue(new Promise(resolve => {

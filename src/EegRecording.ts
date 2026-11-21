@@ -203,16 +203,26 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
             if (!this._source && !this.isListed) {
                 return
             }
-            // Activation loads a recording that has not loaded yet, and the cache is commissioned only once that load
-            // has succeeded, on a recording still active by then. The listener slot is synchronous, so the setup's
-            // failure has to be caught here or it surfaces as an unhandled rejection with the recording left half set
-            // up and nothing said about it.
+            // The listener slot is synchronous, so the setup's failure has to be caught here or it surfaces as an
+            // unhandled rejection with the recording left half set up and nothing said about it.
+            const completeSetup = () => this._completeSetup().catch((e: unknown) => {
+                Log.error(`Completing setup of the EEG recording failed.`, SCOPE, asError(e))
+            })
+            // A loaded recording commissions its cache within this dispatch. The plot asks for signals as soon as it
+            // sees the recording active, and a setup deferred past the dispatch reaches the worker after that request,
+            // which then fails and leaves the window short of data.
+            if (this._state === 'ready') {
+                completeSetup()
+                return
+            }
+            // A recording that has not loaded is loaded first, and its cache is commissioned only once that load has
+            // succeeded, on a recording still active by then.
             this.load().then(async loaded => {
                 if (loaded && this._isActive) {
-                    await this._completeSetup()
+                    await completeSetup()
                 }
             }).catch((e: unknown) => {
-                Log.error(`Completing setup of the EEG recording failed.`, SCOPE, asError(e))
+                Log.error(`Loading the EEG recording on activation failed.`, SCOPE, asError(e))
             })
         }, this.id)
         if (source && EegRecording.isCompleteStudy(source)) {
