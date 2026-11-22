@@ -138,6 +138,13 @@ describe('EegStudyLoader listing', () => {
         expect(getFileTypeWorker).not.toHaveBeenCalled()
     })
 
+    test('creates the listed recording under the modality it is listed as', () => {
+        // Core refuses a listing whose resource answers another modality than the one it was listed under.
+        const recording = makeLoader()
+            .createListedResource({ loader: 'eeg/url', modality: 'ieeg', name: 'Listed', source: 'blob:eeg' })
+        expect(recording.modality).toBe('ieeg')
+    })
+
     test('keeps a listed recording out of the list a read study is found in by index', () => {
         // A listing entered between a read and its `getResource` would otherwise take the read study's place.
         const loader = makeLoader()

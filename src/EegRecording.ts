@@ -59,6 +59,9 @@ import type { EegModuleSettings, EegResource, TrendDerivation } from './types'
 import Log from 'scoped-event-log'
 
 const SCOPE = 'EegRecording'
+/** The error reason of a recording whose signal cache could not be filled, with the likely cause as a hint. */
+const SIGNAL_CACHING_FAILED =
+    'Signal caching failed; the recording may be too large for the configured memory budget'
 
 /** Narrow the `unknown` of a rejection or a caught throw to what the logger's error slot takes. */
 const asError = (reason: unknown) => {
@@ -138,6 +141,20 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
      * the real release completing.
      */
     protected _pendingDeactivation: Promise<void> | null = null
+    /**
+     * Identifies the current setup run. {@link _supersedeSetup} moves it on, so a run that started under an earlier
+     * value has been superseded; {@link _isSetupSuperseded} is the check.
+     */
+    protected _setupGeneration = 0
+    /** Set once the listeners that follow the signal cache are attached; they belong to the recording, not a run. */
+    protected _setupListenersAttached = false
+    /**
+     * The generation the newest setup run started under. Equal to {@link _setupGeneration} while a run that has not
+     * been superseded holds what a setup commissions, which a superseded run then leaves alone.
+     */
+    protected _setupOwnerGeneration = -1
+    /** The setup in progress, shared by every call to {@link _completeSetup} made while it runs. */
+    protected _setupRun: Promise<void> | null = null
     /** Tracks whether signal caching has completed at least once for this recording. */
     protected _signalCachingComplete = false
     /**
@@ -200,7 +217,9 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
             if (!this._isActive) {
                 return
             }
-            if (!this._source && !this.isListed) {
+            // A load already reading the study of a listed recording is joined: its state is `loading`, which is
+            // neither listed nor, until the read lands, holding a source.
+            if (!this._source && !this.isListed && this._state !== 'loading') {
                 return
             }
             // The listener slot is synchronous, so the setup's failure has to be caught here or it surfaces as an
@@ -1042,6 +1061,9 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
             this._errorReason = refusal
             return false
         }
+        // Read before the first await; every await below is followed by a check against it.
+        const generation = this._loadGeneration
+        let created: EegService | null = null
         if (!this._service) {
             const worker = this._getWorker?.() ?? null
             if (!worker) {
@@ -1049,9 +1071,9 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
                 this._errorReason = 'No file worker'
                 return false
             }
-            const service = new EegService(this, worker, this._memoryManager || undefined)
-            this._watchService(service)
-            this._service = service
+            created = new EegService(this, worker, this._memoryManager || undefined)
+            this._watchService(created)
+            this._service = created
         }
         const duration = await this._service.setupWorker(
             this._headers as GenericBiosignalHeader,
@@ -1062,15 +1084,40 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
             Log.error(`Error when preparing the worker for the EEG recording.`, SCOPE, asError(e))
             return 0
         })
+        // A recording unloaded or destroyed while its worker was being set up has nothing left to set up, and its state
+        // belongs to whatever superseded the load.
+        if (this._isLoadSuperseded(generation)) {
+            this._releaseSupersededService(created)
+            return false
+        }
+        if (!this._service) {
+            return false
+        }
         if (!duration) {
             // The worker's own reason, where it gave one, is logged by the service; this names what reached the
             // recording.
             Log.error(`Setting up the EEG recording failed: the worker reported a length of ${duration}.`, SCOPE)
             this._errorReason = 'Setting up resource failed'
+            // A recording that failed to load is not loaded again, so a service created for this load would keep its
+            // worker running for nothing. The shutdown is not awaited: it waits on an answer from a worker that has
+            // just failed to give one, and the load's outcome does not depend on it.
+            if (created && this._service === created) {
+                this._service = null
+                created.destroy().catch((e: unknown) => {
+                    Log.warn(`Shutting down the EEG worker after a failed load failed: ${asError(e).message}`, SCOPE)
+                })
+            }
             return false
         }
         this.totalDuration = duration
         await this._applyDefaultSetups()
+        if (this._isLoadSuperseded(generation)) {
+            this._releaseSupersededService(created)
+            return false
+        }
+        if (!this._service) {
+            return false
+        }
         return true
     }
 
@@ -1172,6 +1219,38 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
     }
 
     /**
+     * Let the trend worker of the failed attempt go with the rest: it reads the buffer of the service the retry
+     * replaces, and the setup that follows the retry starts another.
+     */
+    protected async _releaseFailedLoad (): Promise<void> {
+        this.removeAllTrends()
+        // A trend service still being set up finds its run superseded and shuts itself down.
+        this._trendServiceRun++
+        const trendService = this._trendService
+        this._trendService = null
+        trendService?.destroy().catch((e: unknown) => {
+            Log.warn(`Shutting down the trend worker after a failed load failed: ${asError(e).message}`, SCOPE)
+        })
+        await super._releaseFailedLoad()
+    }
+
+    /**
+     * Shut down the service a superseded load created, so its worker does not outlive a load that set nothing up. A
+     * service the recording no longer holds has been released by whatever superseded the load, and one a later load
+     * has taken up is that load's to keep.
+     * @param created - The service the superseded load created; null when it used one the recording already had.
+     */
+    protected _releaseSupersededService (created: EegService | null) {
+        if (!created || this._service !== created || this._loadRun || this._state === 'ready') {
+            return
+        }
+        this._service = null
+        created.destroy().catch((e: unknown) => {
+            Log.warn(`Shutting down the EEG worker of a superseded load failed: ${asError(e).message}`, SCOPE)
+        })
+    }
+
+    /**
      * Subscribe to the two service properties the recording follows. Called once, when the service is created.
      * @param service - The recording's service.
      */
@@ -1216,15 +1295,137 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
      * Idempotent: a ready service means the work is already done, and a resource that has not
      * finished loading is not yet set up to receive it. Both callers rely on that — activation
      * runs this after every ACTIVATE, and {@link preload} may be called on a recording that is about
-     * to be activated anyway.
+     * to be activated anyway. Calls made while a setup runs share it: the service reports ready only once the
+     * setup's first steps have landed, so a second run started before then would request the memory, commission
+     * the cache and attach the setup's listeners again.
      */
-    protected async _completeSetup (): Promise<void> {
+    protected _completeSetup (): Promise<void> {
+        if (this._setupRun) {
+            return this._setupRun
+        }
+        // Held before the run starts: its first step dispatches an event synchronously, and a listener that asks for
+        // the setup from that dispatch has to find this run rather than start a second one.
+        let settle = () => {}
+        let fail = (_reason: unknown) => {}
+        const run = new Promise<void>((resolve, reject) => {
+            settle = resolve
+            fail = reject
+        })
+        this._setupRun = run
+        // Cleared whatever the outcome, so a recording unloaded and activated again is set up again.
+        const clear = () => {
+            if (this._setupRun === run) {
+                this._setupRun = null
+            }
+        }
+        run.then(clear, clear)
+        this._runSetup().then(settle, fail)
+        return run
+    }
+
+    /**
+     * Attach the listeners that follow the signal cache and drive progressive trend computation: trends start as soon
+     * as the first full epoch is cached and extend as caching advances. Attached once however many setups run, since
+     * they belong to the recording rather than to a run, and a second pair would build and extend every trend twice.
+     *
+     * Trends read raw signals from the shared buffer directly and are montage-independent, so nothing here follows
+     * `activeMontage`: a montage switch must not trigger a trend rebuild.
+     */
+    protected _attachCacheListeners () {
+        if (this._setupListenersAttached) {
+            return
+        }
+        this._setupListenersAttached = true
+        // Each change either builds the trend objects (first time) or extends existing ones.
+        this.onPropertyChange('signalCacheStatus', () => {
+            if (!this._trendService) {
+                return
+            }
+            // Forward interruptions whenever we have new ones — the processor needs
+            // them to map recording time → data time correctly for gap-containing files.
+            if (this._interruptions.size > 0) {
+                this._trendService.setInterruptions(this._interruptions)
+            }
+            const cachedEnd = this._signalCacheStatus[1]
+            if (this._trends.size === 0) {
+                // First epoch available — try to build trend objects now.
+                this._scheduleTrendSetup()
+            } else {
+                // Trends already exist — extend to cover newly cached signal.
+                this._extendTrendsToCache(cachedEnd)
+            }
+        }, this.id)
+        this.addEventListener(BiosignalResourceEvents.SIGNAL_CACHING_COMPLETE, () => {
+            this._signalCachingComplete = true
+            if (this._trendService) {
+                if (this._interruptions.size > 0) {
+                    this._trendService.setInterruptions(this._interruptions)
+                }
+                // Final pass to catch any epochs between the last cache update
+                // and the true recording end.
+                this._extendTrendsToCache(this._signalCacheStatus[1])
+            }
+            // Schedule setup for the case where trends were not yet built
+            // (e.g. autoCompute=false and the user toggled the strip on late).
+            this._scheduleTrendSetup()
+        }, this.id)
+    }
+
+    /**
+     * Leave the recording in `error` after a setup step failed. The reason goes first, so whatever reacts to the state
+     * finds it in place. The runtime deactivates a dataset member that enters `error`; the recording deactivates
+     * itself as well when it is still active after that, as one outside a dataset is, and only then: a failed preload
+     * is already inactive, and assigning false again would dispatch DEACTIVATE and start a background unload of a
+     * recording that was never up.
+     * @param reason - What failed, as shown to the user.
+     */
+    protected _failSetup (reason: string) {
+        this.errorReason = reason
+        this.state = 'error'
+        if (this._isActive) {
+            this.isActive = false
+        }
+    }
+
+    /**
+     * Has the setup run that started under `generation` been superseded: the recording was unloaded or destroyed
+     * while the run was awaiting something. {@link _runSetup} checks after every await and stops without
+     * commissioning, attaching or dispatching anything more.
+     * @param generation - The value of `_setupGeneration` read when the run started.
+     */
+    protected _isSetupSuperseded (generation: number) {
+        return generation !== this._setupGeneration || (this._state as string) === 'destroyed'
+    }
+
+    /**
+     * Give back what a superseded setup run commissioned after the unload that superseded it had already released the
+     * buffers: the memory request, the mutex or the cache. A newer run that has taken the recording up owns what is
+     * commissioned now, and a destroyed recording has let go of its service, so both are left alone.
+     */
+    protected async _releaseSupersededSetup () {
+        if ((this._state as string) === 'destroyed' || this._setupOwnerGeneration === this._setupGeneration) {
+            return
+        }
+        try {
+            await this.releaseBuffers()
+        } catch (e: unknown) {
+            Log.warn(`Releasing the buffers of a superseded setup failed: ${asError(e).message}`, SCOPE)
+        }
+    }
+
+    /**
+     * Run one setup; see {@link _completeSetup}. A run superseded by an unload or a destroy stops at its next check.
+     */
+    protected async _runSetup (): Promise<void> {
         // No defensive `signalCacheStatus = [0, 0]` reset is needed here, and adding one would
         // hide a real fault rather than guard against one: `releaseSignalArrays` (Level 1 of the
         // cache lifecycle, reached through `releaseBuffers` on close) drains every in-flight
         // `_readAndCachePart` chunk before its ack reaches the main thread, so no stale
         // `cache-signals` progress message can land once this branch runs.
         if (!this._service?.isReady && this._state === 'ready') {
+            // Read before the first await; every await below is followed by a check against it.
+            const generation = this._setupGeneration
+            this._setupOwnerGeneration = generation
             this.dispatchEvent(EegRecording.EVENTS.INITIAL_SETUP, 'before')
             if (this._memoryManager) {
                 // Calculate needed memory. If the full recording fits in `maxLoadCacheSize`, allocate
@@ -1293,45 +1494,35 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
                     SCOPE
                 )
                 const memorySuccess = await this._service?.requestMemory(totalMem)
+                // Checked before the outcome is read: an unload that interrupted the request owns the state, and a
+                // request it made fail is no failure of the recording.
+                if (this._isSetupSuperseded(generation)) {
+                    return this._releaseSupersededSetup()
+                }
                 if (!memorySuccess) {
                     Log.error(`Memory allocation failed.`, SCOPE)
-                    this.state = 'error'
-                    this.errorReason = 'Memory allocation failed'
-                    // Only when actually active: a failed preload is already inactive, and
-                    // assigning false again would dispatch DEACTIVATE and start a background
-                    // unload of a resource that was never up.
-                    if (this._isActive) {
-                        this.isActive = false
-                    }
+                    this._failSetup('Memory allocation failed')
                     return
                 }
                 Log.debug(`Memory allocation complete.`, SCOPE)
                 const mutex = await this.setupMutex()
+                if (this._isSetupSuperseded(generation)) {
+                    return this._releaseSupersededSetup()
+                }
                 if (!mutex) {
                     Log.error(`Mutex setup failed.`, SCOPE)
-                    this.state = 'error'
-                    this.errorReason = 'Mutex setup failed'
-                    // Only when actually active: a failed preload is already inactive, and
-                    // assigning false again would dispatch DEACTIVATE and start a background
-                    // unload of a resource that was never up.
-                    if (this._isActive) {
-                        this.isActive = false
-                    }
+                    this._failSetup('Mutex setup failed')
                     return
                 }
                 Log.debug(`Buffer setup complete.`, SCOPE)
             } else {
                 const dataCache = await this.setupCache()
+                if (this._isSetupSuperseded(generation)) {
+                    return this._releaseSupersededSetup()
+                }
                 if (!dataCache) {
                     Log.error(`Data cache setup failed.`, SCOPE)
-                    this.state = 'error'
-                    this.errorReason = 'Data cache setup failed'
-                    // Only when actually active: a failed preload is already inactive, and
-                    // assigning false again would dispatch DEACTIVATE and start a background
-                    // unload of a resource that was never up.
-                    if (this._isActive) {
-                        this.isActive = false
-                    }
+                    this._failSetup('Data cache setup failed')
                     return
                 }
                 Log.debug(`Data cache setup complete.`, SCOPE)
@@ -1344,10 +1535,16 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
                 // the discovered table, cannot undo the delivery. Marks the table complete, lifting the
                 // explored-span navigation restriction.
                 await this._service?.setInterruptions(this._trustedInterruptions, true)
+                if (this._isSetupSuperseded(generation)) {
+                    return this._releaseSupersededSetup()
+                }
             }
             // Set up the dedicated trend service, connecting it to the EDF SAB.
             // Use the real worker when SAB is available, substitute otherwise.
             await this._initTrendService()
+            if (this._isSetupSuperseded(generation)) {
+                return this._releaseSupersededSetup()
+            }
             // Default + extra setups are applied during the load (so derivations make it
             // into the memory budget). Montages need the SAB to be in place, so they happen
             // here, after setupMutex / setupCache.
@@ -1359,56 +1556,27 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
             // the montages `_applyDefaultMontages` adds are wired by `addMontage` itself.
             const montagesAddedBeforeSetup = [...this.montages]
             await this._applyDefaultMontages()
+            if (this._isSetupSuperseded(generation)) {
+                return this._releaseSupersededSetup()
+            }
             // Wire the pre-setup montages now that the mutex / cache is in place. This also
             // covers the case where `_applyDefaultMontages` returns early (skipDefaultSetups),
             // which is the project-viewer path where every montage comes from the `created`
             // hook — without this, activating one errors with "signal cache has not been set
             // up yet" because its worker-side processor was never commissioned.
             await this._wireMontageDataSources(montagesAddedBeforeSetup)
+            if (this._isSetupSuperseded(generation)) {
+                return this._releaseSupersededSetup()
+            }
             // Initial setup complete. The flag goes before the event, so a handler of either finds the other in place.
             this._setPropertyValue('montagesReady', true)
             Log.debug(`EEG recording initial setup complete.`, SCOPE)
             this.dispatchEvent(EegRecording.EVENTS.INITIAL_SETUP, 'after')
-            // Trends read raw EDF signals from the SAB directly — they are montage-independent.
-            // Do NOT subscribe to activeMontage changes here; a montage switch must not trigger
-            // a trend rebuild.
-            //
-            // Progressive computation: trends start as soon as the first full epoch is cached
-            // and extend automatically as caching advances. Each signalCacheStatus change
-            // either builds the trend objects (first time) or extends existing ones.
-            this.onPropertyChange('signalCacheStatus', () => {
-                if (!this._trendService) {
-                    return
-                }
-                // Forward interruptions whenever we have new ones — the processor needs
-                // them to map recording time → data time correctly for gap-containing files.
-                if (this._interruptions.size > 0) {
-                    this._trendService.setInterruptions(this._interruptions)
-                }
-                const cachedEnd = this._signalCacheStatus[1]
-                if (this._trends.size === 0) {
-                    // First epoch available — try to build trend objects now.
-                    this._scheduleTrendSetup()
-                } else {
-                    // Trends already exist — extend to cover newly cached signal.
-                    this._extendTrendsToCache(cachedEnd)
-                }
-            }, this.id)
-            this.addEventListener(BiosignalResourceEvents.SIGNAL_CACHING_COMPLETE, () => {
-                this._signalCachingComplete = true
-                if (this._trendService) {
-                    if (this._interruptions.size > 0) {
-                        this._trendService.setInterruptions(this._interruptions)
-                    }
-                    // Final pass to catch any epochs between the last cache update
-                    // and the true recording end.
-                    this._extendTrendsToCache(this._signalCacheStatus[1])
-                }
-                // Schedule setup for the case where trends were not yet built
-                // (e.g. autoCompute=false and the user toggled the strip on late).
-                this._scheduleTrendSetup()
-            }, this.id)
+            this._attachCacheListeners()
             const cacheOk = await this.cacheSignals()
+            if (this._isSetupSuperseded(generation)) {
+                return this._releaseSupersededSetup()
+            }
             if (cacheOk === false) {
                 // `cacheSignals` returns false when the worker's cache fill
                 // returned early — typically because mutex setup left the
@@ -1417,29 +1585,29 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
                 // the configured budget). Surfacing the failure on the
                 // resource lets the renderer fall out of its "Loading data"
                 // wait instead of hanging on signalCacheStatus = [0, 0].
-                // `announce` pipes the user-facing wording through the
-                // viewer's callout system (10 s toast by template default);
-                // the bare Log message stays terse for SIEM-style ingestion.
-                // The announce is raised only for a recording the user asked for. A preload
-                // failing is not worth interrupting them about — the epoch is imported again,
-                // the slow way, if they ever reach it.
+                // The error reason is the one carrier of the user-facing wording, hint included: the log entry is
+                // raised without `announce`, since a host that reports a failed resource from its reason, as the
+                // interface does, would otherwise tell the user twice. Nothing is said about a failed preload,
+                // which nobody is looking at; its reason waits on the resource.
                 Log.error(
                     `Signal caching failed for ${this.name}.`,
                     SCOPE,
                     new Error(`Signal caching failed for ${this.name}.`),
-                    this._isPreloading
-                        ? undefined
-                        : {
-                            announce:
-                                `Could not load "${this.name}" — the recording may be ` +
-                                `too large for the configured memory budget.`,
-                        },
                 )
-                this._errorReason = this._errorReason || 'Signal caching failed'
-                this.state = 'error'
+                this._failSetup(this._errorReason || SIGNAL_CACHING_FAILED)
             }
             this.dispatchEvent(BiosignalResourceEvents.SIGNAL_CACHING_COMPLETE)
         }
+    }
+
+    /**
+     * Supersede the setup in progress, if there is one: its run stops at its next check, and the next call to
+     * {@link _completeSetup} starts a run of its own. `unload` and `destroy` call this before anything they await,
+     * beside core's `_supersedeLoad`.
+     */
+    protected _supersedeSetup () {
+        this._setupGeneration++
+        this._setupRun = null
     }
 
     /**
@@ -1528,9 +1696,14 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
     }
 
     async destroy (): Promise<void> {
+        // Before anything is awaited: a load still running must not finish its setup on what is released below, and a
+        // setup still running is not one a later call may join.
+        this._supersedeLoad()
+        this._supersedeSetup()
         // The trend worker is the recording's own, outside the montages the base class tears down. A refused shutdown
         // still lets the rest of the recording go.
         this.removeAllTrends()
+        this._getWorker = null
         // A trend service still being set up finds its run superseded and shuts itself down.
         this._trendServiceRun++
         const trendService = this._trendService
@@ -1589,5 +1762,12 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
         this._labels.length = 0
         this._videos.length = 0
         Log.debug(`All buffers released from ${this.name}`, SCOPE)
+    }
+
+    unload () {
+        // A setup still running was commissioning what the unload releases: it stops at its next check, and the next
+        // activation starts its own rather than joining it.
+        this._supersedeSetup()
+        return super.unload()
     }
 }

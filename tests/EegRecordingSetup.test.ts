@@ -10,6 +10,7 @@
 
 import { describe, expect, test, vi } from 'vitest'
 import type { BiosignalChannel } from '@epicurrents/core/types'
+import Log from 'scoped-event-log'
 import EegRecording from '../src/EegRecording'
 import { eegStudy } from './eegStudy'
 
@@ -227,6 +228,53 @@ describe('setup failure handling', () => {
         await (rec as unknown as { _completeSetup: () => Promise<void> })._completeSetup()
         expect(dispatch).toHaveBeenCalledWith('deactivate', expect.anything())
         expect(rec.isActive).toBe(false)
+    })
+
+    describe('a cache fill that fails', () => {
+        const HINTED_REASON = 'Signal caching failed; the recording may be too large for the configured memory budget'
+        /** A recording whose setup succeeds up to the cache fill, which reports failure. */
+        const failedFill = () => {
+            setRuntime(100*MB)
+            const prepared = preparedRecording(channelsOf(1, 100))
+            const methods = prepared.rec as unknown as Record<string, () => Promise<unknown>>
+            vi.spyOn(methods, 'setupMutex').mockResolvedValue({})
+            vi.spyOn(methods, '_applyDefaultMontages').mockResolvedValue(undefined)
+            vi.spyOn(methods, '_attachCacheListeners').mockReturnValue(undefined as never)
+            vi.spyOn(prepared.rec, 'cacheSignals').mockResolvedValue(false as never)
+            const logged = vi.spyOn(Log, 'error')
+            const run = () => methods._completeSetup()
+            return { ...prepared, logged, run }
+        }
+        const announces = (logged: ReturnType<typeof vi.spyOn>) =>
+            logged.mock.calls.filter(call => (call[3] as { announce?: string } | undefined)?.announce)
+
+        test('leaves the recording in error with the hinted reason, and deactivates it', async () => {
+            const { rec, internals, run } = failedFill()
+            internals._isActive = true
+            await run()
+            expect(rec.state).toBe('error')
+            expect(rec.errorReason).toBe(HINTED_REASON)
+            expect(rec.isActive).toBe(false)
+        })
+
+        test('is logged without an announce, the reason being what a host reports', async () => {
+            const { logged, internals, run } = failedFill()
+            internals._isActive = true
+            await run()
+            expect(logged).toHaveBeenCalledWith(
+                expect.stringContaining('Signal caching failed'), 'EegRecording', expect.any(Error)
+            )
+            expect(announces(logged)).toEqual([])
+            logged.mockRestore()
+        })
+
+        test('carries the same reason, and announces nothing, when a preload fails', async () => {
+            const { rec, logged } = failedFill()
+            expect(await rec.preload()).toBe(false)
+            expect(rec.errorReason).toBe(HINTED_REASON)
+            expect(announces(logged)).toEqual([])
+            logged.mockRestore()
+        })
     })
 
     test('setup does not run again once the service is ready', async () => {

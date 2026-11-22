@@ -366,7 +366,10 @@ export class GenericBiosignalResource {
     _errorReason = ''
     _source: any = null
     _listing: any = null
+    _loadGeneration = 0
     _loadRun: Promise<boolean> | null = null
+    _releasingFailedLoad = false
+    _retryRun: Promise<boolean> | null = null
     montages: any[] = []
     // Additional internal properties sometimes accessed by the EEG module
     _mutexProps: any = null
@@ -400,28 +403,44 @@ export class GenericBiosignalResource {
     set source(value: any) { this._source = value }
     get state() { return this._state }
     set state(value: string) { this._state = value }
-    // The load contract of core's `GenericResource`, kept to what the EEG recording relies on: one shared run, a
-    // listed resource reading its study first, `ready` set by the run once `_load` succeeds, and a failure keeping
-    // the reason `_load` gave.
+    // The load contract of core's `GenericResource`, kept to what the EEG recording relies on: one shared run held
+    // before it starts, a listed resource reading its study first, `ready` set by the run once `_load` succeeds, a
+    // failure keeping the reason `_load` gave, and a run superseded by an unload or a destroy resolving false with
+    // the state left to whatever superseded it.
     _failLoad(reason: string) {
         if (!this._errorReason) {
             this._errorReason = reason
         }
         this.state = 'error'
     }
+    _isLoadSuperseded(generation: number) {
+        return generation !== this._loadGeneration || this._state === 'destroyed'
+    }
     async _load(options?: any): Promise<boolean> { return this.prepare(options) }
     async _runLoad(options?: any): Promise<boolean> {
+        const generation = this._loadGeneration
         try {
-            this.state = 'loading'
+            if (this._state !== 'loading') {
+                this.state = 'loading'
+            }
             if (!this._source && this._listing) {
                 const study = await this._listing.readStudy()
+                if (this._isLoadSuperseded(generation)) {
+                    return false
+                }
                 if (!study) {
                     this._failLoad('Reading the study failed')
                     return false
                 }
                 this.source = study
             }
+            if (this._isLoadSuperseded(generation)) {
+                return false
+            }
             const loaded = await this._load({ ...this._listing?.options, ...options })
+            if (this._isLoadSuperseded(generation)) {
+                return false
+            }
             if (!loaded || this._state === 'error') {
                 this._failLoad('Loading the study failed')
                 return false
@@ -429,11 +448,76 @@ export class GenericBiosignalResource {
             this.state = 'ready'
             return true
         } catch {
-            this._failLoad('Loading the study failed')
+            if (!this._isLoadSuperseded(generation)) {
+                this._failLoad('Loading the study failed')
+            }
             return false
         }
     }
+    _supersedeLoad() {
+        this._loadGeneration++
+        this._loadRun = null
+        if (!this._releasingFailedLoad) {
+            this._retryRun = null
+        }
+    }
+    // The retry contract of core's `GenericResource` and its biosignal subclass: the reason cleared and `loading` set
+    // within the call, the failed attempt released through `unload` with its service shut down and dropped, then the
+    // load run again, the whole shared with `load`.
+    get canRetryLoad() { return this._state === 'error' && (this._listing !== null || this._source !== null) }
+    async awaitDeactivation() { }
+    async _releaseFailedLoad(): Promise<void> {
+        await this.unload()
+        const service = this._service
+        this._cacheProps = null
+        this._mutexProps = null
+        if (!service) {
+            return
+        }
+        this._service = null
+        void Promise.resolve(service.destroy?.()).catch(() => {})
+    }
+    async _runRetry(options?: any): Promise<boolean> {
+        this._errorReason = ''
+        this.state = 'loading'
+        this._releasingFailedLoad = true
+        try {
+            await this.awaitDeactivation()
+            await this._releaseFailedLoad()
+        } catch {
+            // A failed release leaves the load to run.
+        } finally {
+            this._releasingFailedLoad = false
+        }
+        return this._startLoad(options)
+    }
+    retryLoad(options?: any): Promise<boolean> {
+        if (this._retryRun) {
+            return this._retryRun
+        }
+        if (this._state !== 'error') {
+            return this.load(options)
+        }
+        if (!this.canRetryLoad) {
+            return Promise.resolve(false)
+        }
+        let settle = (_loaded: boolean) => {}
+        const retry = new Promise<boolean>(resolve => {
+            settle = resolve
+        })
+        this._retryRun = retry
+        this._runRetry(options).then(settle, () => settle(false))
+        void retry.then(() => {
+            if (this._retryRun === retry) {
+                this._retryRun = null
+            }
+        })
+        return retry
+    }
     load(options?: any): Promise<boolean> {
+        return this._retryRun ?? this._startLoad(options)
+    }
+    _startLoad(options?: any): Promise<boolean> {
         if (this._loadRun) {
             return this._loadRun
         }
@@ -443,14 +527,19 @@ export class GenericBiosignalResource {
         if (this._state === 'error' || this._state === 'destroyed') {
             return Promise.resolve(false)
         }
-        const run = this._runLoad(options)
-        this._loadRun = run
-        void run.finally(() => {
-            if (this._loadRun === run) {
+        // Held before the run starts, as the real method holds it.
+        let settle = (_loaded: boolean) => {}
+        const load = new Promise<boolean>(resolve => {
+            settle = resolve
+        })
+        this._loadRun = load
+        this._runLoad(options).then(settle, () => settle(false))
+        void load.then(() => {
+            if (this._loadRun === load) {
                 this._loadRun = null
             }
         })
-        return run
+        return load
     }
     async prepare(..._args: any[]) {
         this.state = 'ready'
@@ -532,9 +621,23 @@ export class GenericBiosignalResource {
     addLabels(contextOrFirst: any, ...rest: any[]) {
         this._labels.push(...(_isPropertyChangeContext(contextOrFirst) ? rest : [contextOrFirst, ...rest]))
     }
-    async destroy() { return Promise.resolve() }
+    // Both supersede the load in progress in the call itself, as the real methods do; an interrupted load goes back
+    // to `added`.
+    async destroy() {
+        this._supersedeLoad()
+        await this._service?.destroy?.()
+        this._service = null
+        this.state = 'destroyed'
+    }
     async releaseBuffers(): Promise<boolean> { return true }
-    async unload() { return Promise.resolve() }
+    async unload() {
+        const wasLoading = this._loadRun !== null
+        this._supersedeLoad()
+        if (wasLoading && this._state === 'loading') {
+            this.state = 'added'
+        }
+        await this.releaseBuffers()
+    }
     get isActive() { return this._isActive }
     // Dispatches the primitive activation events as the real asset base does, so a caller that must
     // not deactivate an already-inactive resource can be told apart from one that does.
@@ -558,6 +661,10 @@ export class GenericBiosignalService {
         this._manager = manager
     }
     onPropertyChange(_prop: any, _cb: any, _id?: any) { }
+    async destroy() {
+        this._recording = null
+        this._worker = null
+    }
     async handleMessage(message: any) {
         return true
     }

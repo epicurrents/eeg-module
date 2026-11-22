@@ -57,6 +57,15 @@ describe('bundled setups', () => {
         }
     })
 
+    test('ECG channels take every recording filter, as EEG and EOG channels do', () => {
+        // A type left out of a list is not filtered by it, so a missing entry shows as an ECG trace that ignores the
+        // highpass and lowpass the rest of the recording follows.
+        for (const type of ['eeg', 'ekg', 'eog'] as const) {
+            expect([...(settings.filterChannelTypes?.[type] ?? [])].sort(), type)
+                .toEqual(['highpass', 'lowpass', 'notch'])
+        }
+    })
+
     test('every setup named in defaultSetups is registered', () => {
         for (const name of settings.defaultSetups ?? []) {
             expect([...DEFAULTS.keys()], name).toContain(name)
