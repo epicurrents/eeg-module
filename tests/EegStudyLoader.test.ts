@@ -7,6 +7,7 @@
  */
 
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import type { Mock } from 'vitest'
 import type { StudyContext } from '@epicurrents/core/types'
 import EegStudyLoader from '../src/loader/EegStudyLoader'
 
@@ -86,7 +87,7 @@ describe('EegStudyLoader modality claim', () => {
 describe('EegStudyLoader resource construction', () => {
     beforeEach(() => setRuntime(100))
 
-    const build = async (study: unknown, getFileTypeWorker?: ReturnType<typeof vi.fn>) => {
+    const build = async (study: unknown, getFileTypeWorker?: Mock<(_type: string) => unknown>) => {
         const loader = makeLoader(getFileTypeWorker)
         ;(loader as unknown as { _study: unknown })._study = study
         return { loader, recording: await loader.getResource() }

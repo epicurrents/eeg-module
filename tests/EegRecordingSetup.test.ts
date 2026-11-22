@@ -246,7 +246,7 @@ describe('setup failure handling', () => {
             return { ...prepared, logged, run }
         }
         const announces = (logged: ReturnType<typeof vi.spyOn>) =>
-            logged.mock.calls.filter(call => (call[3] as { announce?: string } | undefined)?.announce)
+            logged.mock.calls.filter((call: unknown[]) => (call[3] as { announce?: string } | undefined)?.announce)
 
         test('leaves the recording in error with the hinted reason, and deactivates it', async () => {
             const { rec, internals, run } = failedFill()
