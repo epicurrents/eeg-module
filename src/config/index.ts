@@ -75,6 +75,8 @@ const EegSettings: EegModuleSettings = {
         eeg: ['highpass', 'lowpass', 'notch'],
         ekg: ['highpass', 'lowpass', 'notch'],
         eog: ['highpass', 'lowpass', 'notch'],
+        // A MEG recording opens in the EEG viewer, and its sensors are filtered by the recording's filters as EEG is.
+        meg: ['highpass', 'lowpass', 'notch'],
     },
     filterPaddingSeconds: 10,
     maxNewSignalCacheCycleLength: 300,
