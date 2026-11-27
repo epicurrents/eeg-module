@@ -13,9 +13,10 @@ import { Log } from 'scoped-event-log'
 import EegRecording from '../src/EegRecording'
 import { eegStudy } from './eegStudy'
 import EegSpectrogramTrend from '../src/components/EegSpectrogramTrend'
+import { SETTINGS_HANDLERS } from './mocks/settings'
 
 ;(window as unknown as { __EPICURRENTS__: unknown }).__EPICURRENTS__ = {
-    RUNTIME: { SETTINGS: { modules: { eeg: {} }, app: {} } },
+    RUNTIME: { SETTINGS: { ...SETTINGS_HANDLERS, modules: { eeg: {} }, app: {} } },
 }
 
 const CHANNELS = [
@@ -384,6 +385,38 @@ describe('_setupTrend and _extendTrendsToCache', () => {
         const trend = trendStub('t', 3, 0, 0.5)
         internals._setupTrend(trend, 12.2)
         expect(trend.computeTrend).toHaveBeenCalledWith([0, 12.2])
+    })
+
+    test('a computation that stopped short of its range is resumed after a pause, not at once', () => {
+        // It stopped at signal the reader was still writing; asking again at once would meet the same write.
+        vi.useFakeTimers()
+        try {
+            const { internals } = makeLongRecording()
+            const trend = trendStub('t', 5)
+            internals._signalCacheStatus = [0, 40]
+            internals._setupTrend(trend, 40)
+            expect(trend.computeTrend).toHaveBeenLastCalledWith([0, 40])
+            const onComplete = trend.addEventListener.mock.calls.find(c => c[0] === 'trend-complete')![1] as () => void
+            trend.computedUpToSec = 25
+            onComplete()
+            expect(trend.computeTrend).toHaveBeenCalledTimes(1)
+            vi.runAllTimers()
+            expect(trend.computeTrend).toHaveBeenLastCalledWith([25, 40])
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    test('a computation that covered its range extends at once', () => {
+        const { internals } = makeLongRecording()
+        const trend = trendStub('t', 5)
+        internals._signalCacheStatus = [0, 20]
+        internals._setupTrend(trend, 20)
+        const onComplete = trend.addEventListener.mock.calls.find(c => c[0] === 'trend-complete')![1] as () => void
+        trend.computedUpToSec = 20
+        internals._signalCacheStatus = [0, 50]
+        onComplete()
+        expect(trend.computeTrend).toHaveBeenLastCalledWith([20, 50])
     })
 
     test('a fully cached recording shorter than one epoch still gets its single partial epoch', () => {

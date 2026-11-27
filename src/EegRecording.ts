@@ -62,6 +62,8 @@ const SCOPE = 'EegRecording'
 /** The error reason of a recording whose signal cache could not be filled, with the likely cause as a hint. */
 const SIGNAL_CACHING_FAILED =
     'Signal caching failed; the recording may be too large for the configured memory budget'
+/** Pause before a trend computation that stopped at signal still being written is asked to continue. */
+const TREND_RETRY_DELAY_MS = 250
 
 /** Narrow the `unknown` of a rejection or a caught throw to what the logger's error slot takes. */
 const asError = (reason: unknown) => {
@@ -165,6 +167,13 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
      * until the UI first requests setup for a given type.
      */
     protected _trendsEnabled = new Set<BiosignalTrendType>()
+    /**
+     * End, in seconds, of the range each trend's latest computation was asked to cover, by trend name. A computation
+     * that ends short of it stopped at signal not yet readable.
+     */
+    protected _trendRequestedEnd = new Map<string, number>()
+    /** Trends waiting to retry a computation that stopped short, by name. */
+    protected _trendRetries = new Map<string, ReturnType<typeof setTimeout>>()
     /** Set when a `_setupTrend` call is already scheduled for the next microtask.
      *  Prevents double-computation when `SIGNAL_CACHING_COMPLETE` and the `activeMontage`
      *  property-change handler both fire in the same synchronous turn. */
@@ -463,14 +472,20 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
         if (!this.addTrend(trend)) {
             return
         }
-        // When a computation finishes, immediately check whether more signal has arrived
-        // since we started — if so, queue the next chunk.
+        // When a computation finishes, check whether more signal has arrived since it started, and if so queue the
+        // next chunk. One that stopped short of its range met signal the reader had not finished writing, and asking
+        // again at once would meet the same write, so it retries after a pause.
         trend.addEventListener('trend-complete', () => {
+            const requested = this._trendRequestedEnd.get(trend.name) ?? 0
             Log.debug(
-                `[trend] '${trend.name}' complete up to ${trend.computedUpToSec}s ` +
+                `[trend] '${trend.name}' complete up to ${trend.computedUpToSec}s of ${requested}s ` +
                 `→ extend to ${this._signalCacheStatus[1]}s`,
                 SCOPE
             )
+            if (trend.computedUpToSec < requested) {
+                this._retryTrendLater(trend)
+                return
+            }
             this._extendTrendsToCache(this._signalCacheStatus[1])
         }, this.id)
         const epochLength = trend.epochLength
@@ -481,6 +496,7 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
             SCOPE
         )
         if (alignedEnd > 0) {
+            this._trendRequestedEnd.set(trend.name, alignedEnd)
             trend.computeTrend([0, alignedEnd]).catch((error: unknown) => {
                 Log.warn(`Initial compute of trend '${trend.name}' failed: ${asError(error).message}`, SCOPE)
             })
@@ -504,13 +520,31 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
                 `upTo=${trend.computedUpToSec}s → alignedEnd=${alignedEnd}s`,
                 SCOPE
             )
-            if (alignedEnd <= trend.computedUpToSec) {
+            if (alignedEnd <= trend.computedUpToSec || computing) {
                 continue
             }
+            this._trendRequestedEnd.set(trend.name, alignedEnd)
             trend.computeTrend([trend.computedUpToSec, alignedEnd]).catch((error: unknown) => {
                 Log.warn(`Extend of trend '${trend.name}' failed: ${asError(error).message}`, SCOPE)
             })
         }
+    }
+
+    /**
+     * Extend `trend` again after a pause, for a computation that stopped short at signal the reader was still writing.
+     * A retry already waiting for the trend stands, and one for a trend removed meanwhile does nothing.
+     * @param trend - The trend to extend.
+     */
+    protected _retryTrendLater (trend: EegTrend) {
+        if (this._trendRetries.has(trend.name)) {
+            return
+        }
+        this._trendRetries.set(trend.name, setTimeout(() => {
+            this._trendRetries.delete(trend.name)
+            if (this.getTrend(trend.name) === trend) {
+                this._extendTrendsToCache(this._signalCacheStatus[1])
+            }
+        }, TREND_RETRY_DELAY_MS))
     }
 
     /**
