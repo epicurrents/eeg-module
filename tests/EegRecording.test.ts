@@ -147,7 +147,7 @@ describe('EegRecording', () => {
                 const propSpy = vi.spyOn(rec as any, '_setPropertyValue')
 
                 // Provide the minimum config addMontage needs.
-                ;(rec as any)._setups = [{ name: 'setup1', channels: [] }]
+                ;(rec as any)._setups = [{ name: 'setup1', channels: [], missingChannels: [] }]
                 const addPromise = rec.addMontage('mtg1', 'Montage 1', 'setup1' as any, {} as any)
 
                 // Yield a few microtasks. setup is still pending, so the
@@ -180,7 +180,7 @@ describe('EegRecording', () => {
                 vi.spyOn(EegMontage.prototype as any, 'setInterruptions').mockImplementation(() => {})
 
                 const propSpy = vi.spyOn(rec as any, '_setPropertyValue')
-                ;(rec as any)._setups = [{ name: 'setup1', channels: [] }]
+                ;(rec as any)._setups = [{ name: 'setup1', channels: [], missingChannels: [] }]
                 const addPromise = rec.addMontage('mtg2', 'Montage 2', 'setup1' as any, {} as any)
 
                 await Promise.resolve()
@@ -222,7 +222,7 @@ describe('EegRecording', () => {
                 // the montage instance is taken from addMontage's return value instead.
                 vi.spyOn(rec as any, '_setPropertyValue').mockImplementation(() => {})
 
-                ;(rec as any)._setups = [{ name: 'setup1', channels: [] }]
+                ;(rec as any)._setups = [{ name: 'setup1', channels: [], missingChannels: [] }]
                 const montage = await rec.addMontage('mtg', 'Montage', 'setup1' as any, {} as any)
 
                 // Published but unwired — there is no SAB to commission the worker against yet.
@@ -253,7 +253,7 @@ describe('EegRecording', () => {
                 vi.spyOn(EegMontage.prototype as any, 'setInterruptions').mockImplementation(() => {})
                 vi.spyOn(rec as any, '_setPropertyValue').mockImplementation(() => {})
 
-                ;(rec as any)._setups = [{ name: 'setup1', channels: [] }]
+                ;(rec as any)._setups = [{ name: 'setup1', channels: [], missingChannels: [] }]
                 const montage = await rec.addMontage('mtg', 'Montage', 'setup1' as any, {} as any)
 
                 const cacheProps = { cache: true }

@@ -8,7 +8,7 @@
  */
 
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import type { BiosignalChannel } from '@epicurrents/core/types'
+import type { BiosignalChannel, BiosignalMontageGroupedTemplate } from '@epicurrents/core/types'
 import EegRecording from '../src/EegRecording'
 import { eegStudy } from './eegStudy'
 import EegMontage from '../src/components/EegMontage'
@@ -38,7 +38,7 @@ const makeRecording = () => {
         defaultSetups: [SETUP],
         defaultMontages: { [SETUP]: [['rec', 'As recorded'], ['avg', 'Average']] },
     }
-    internals._setups = [{ name: SETUP, channels: [] }]
+    internals._setups = [{ name: SETUP, channels: [], missingChannels: [] }]
     internals._mutexProps = { sentinel: true }
     // A service with a buffer range assigned, which is what lets montages be commissioned against the mutex.
     internals._service = { bufferRangeStart: 0 }
@@ -212,5 +212,137 @@ describe('grouped montage templates', () => {
         ;(internals._SETTINGS as Record<string, unknown>).montageSideOrder = 'up'
         ;(rec as unknown as { _applyMontageSideOrder: () => void })._applyMontageSideOrder()
         expect(reorder).not.toHaveBeenCalled()
+    })
+})
+
+describe('user montages', () => {
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    const derivation = (active: string, reference: unknown) => ({
+        active, label: active, laterality: '', modality: 'eeg', name: active, reference, unit: 'uV',
+    })
+    const userMontage = (id: string, label = 'Mine', reference: unknown = { type: 'average' }) => ({
+        setup: SETUP,
+        template: {
+            description: '', label, name: `user:${id}`, reference: null,
+            groups: [{
+                channels: [derivation('c3', reference), derivation('cz', reference)], laterality: '', name: 'g',
+            }],
+        } as unknown as BiosignalMontageGroupedTemplate,
+    })
+    const names = (rec: EegRecording) => rec.montages.map(m => m.name)
+    /** The setup's channels, which the templates are checked against: two in the recording, one it lacks. */
+    const withChannels = (internals: Record<string, unknown>) => {
+        internals._setups = [{
+            name: SETUP, channels: [{ name: 'c3' }, { name: 'cz' }], missingChannels: [{ name: 'ekg' }],
+        }]
+    }
+
+    test('adds, rebuilds in place and removes the user montages it is given', async () => {
+        vi.spyOn(EegMontage.prototype, 'mapChannels').mockImplementation(() => [])
+        const setTemplate = vi.spyOn(EegMontage.prototype, 'setTemplate')
+        const { rec, internals } = makeRecording()
+        withChannels(internals)
+        expect(await rec.setUserMontages([userMontage('a'), userMontage('b')])).toEqual({ 'user:a': [], 'user:b': [] })
+        expect(names(rec)).toEqual(['user:a', 'user:b'])
+        const a = rec.montages[0]
+        // An unchanged montage is left alone, a changed one takes its new template in place.
+        expect(await rec.setUserMontages([userMontage('a', 'Renamed'), userMontage('b')])).toEqual({ 'user:a': [] })
+        expect(setTemplate).toHaveBeenCalledTimes(1)
+        expect(rec.montages[0]).toBe(a)
+        expect(a.label).toBe('Renamed')
+        await rec.setUserMontages([userMontage('b')])
+        expect(names(rec)).toEqual(['user:b'])
+    })
+
+    test('ignores montages not named as user montages or for a setup the recording lacks', async () => {
+        vi.spyOn(EegMontage.prototype, 'mapChannels').mockImplementation(() => [])
+        const { rec, internals } = makeRecording()
+        withChannels(internals)
+        const shipped = { ...userMontage('x'), template: { ...userMontage('x').template, name: 'avg' } }
+        const other = { ...userMontage('y'), setup: 'default:10-10' }
+        const draft = { ...userMontage('z'), template: { ...userMontage('z').template, name: 'user:draft' } }
+        expect(await rec.setUserMontages([shipped, other, draft])).toEqual({})
+        expect(names(rec)).toEqual([])
+    })
+
+    test('reports what is wrong with a montage and leaves out one that cannot be used', async () => {
+        vi.spyOn(EegMontage.prototype, 'mapChannels').mockImplementation(() => [])
+        const { rec, internals } = makeRecording()
+        withChannels(internals)
+        const unknown = userMontage('a', 'Mine', ['o1'])
+        const broken = { ...userMontage('b'), template: { label: 'Broken', name: 'user:b', groups: [] } as never }
+        const problems = await rec.setUserMontages([unknown, broken])
+        expect(problems['user:a']).toEqual(['Electrodes o1 are not part of the setup.'])
+        expect(problems['user:b'].length).toBeGreaterThan(0)
+        expect(names(rec)).toEqual(['user:a'])
+        // A channel of the setup this recording lacks is no problem; the montage goes without it.
+        const lacking = userMontage('c', 'Mine', ['ekg'])
+        expect((await rec.setUserMontages([lacking]))['user:c']).toEqual([])
+    })
+
+    test('makes a user montage active again when it has to be made anew', async () => {
+        vi.spyOn(EegMontage.prototype, 'mapChannels').mockImplementation(() => [])
+        const { rec, internals } = makeRecording()
+        withChannels(internals)
+        await rec.setUserMontages([userMontage('a')])
+        await rec.setActiveMontage('user:a')
+        vi.spyOn(EegMontage.prototype, 'setTemplate').mockResolvedValue(false)
+        await rec.setUserMontages([userMontage('a', 'Changed')])
+        expect(rec.activeMontage?.name).toBe('user:a')
+        expect(rec.activeMontage?.label).toBe('Changed')
+    })
+
+    test('previews a draft in one montage, keeps it on an unusable template and removes it', async () => {
+        vi.spyOn(EegMontage.prototype, 'mapChannels').mockImplementation(() => [])
+        const { rec, internals } = makeRecording()
+        withChannels(internals)
+        const first = await rec.setDraftMontage(SETUP, userMontage('anything').template)
+        expect(first.montage?.name).toBe(EegRecording.DRAFT_MONTAGE)
+        const second = await rec.setDraftMontage(SETUP, userMontage('anything', 'Again').template)
+        expect(second.montage).toBe(first.montage)
+        const refused = await rec.setDraftMontage(SETUP, { name: 'x', groups: [] } as never)
+        expect(refused.montage).toBe(first.montage)
+        expect(refused.problems.length).toBeGreaterThan(0)
+        expect((await rec.setDraftMontage(SETUP, null)).montage).toBeNull()
+        expect(names(rec)).toEqual([])
+    })
+
+    test('makes a montage built on another of the user montages after its base', async () => {
+        vi.spyOn(EegMontage.prototype, 'mapChannels').mockImplementation(() => [])
+        const { rec, internals } = makeRecording()
+        withChannels(internals)
+        const derived = {
+            setup: SETUP,
+            template: { base: 'user:base', label: 'Derived', layout: ['g'], name: 'user:derived' } as never,
+        }
+        expect(await rec.setUserMontages([derived, userMontage('base')])).toEqual({
+            'user:base': [], 'user:derived': [],
+        })
+        expect(names(rec)).toEqual(['user:base', 'user:derived'])
+    })
+
+    test('leaves the draft alone when the user montages change', async () => {
+        vi.spyOn(EegMontage.prototype, 'mapChannels').mockImplementation(() => [])
+        const { rec, internals } = makeRecording()
+        withChannels(internals)
+        await rec.setDraftMontage(SETUP, userMontage('anything').template)
+        await rec.setUserMontages([userMontage('a')])
+        await rec.setUserMontages([])
+        expect(names(rec)).toEqual([EegRecording.DRAFT_MONTAGE])
+    })
+
+    test('runs changes to the user montages one at a time', async () => {
+        vi.spyOn(EegMontage.prototype, 'mapChannels').mockImplementation(() => [])
+        const { rec, internals } = makeRecording()
+        withChannels(internals)
+        await Promise.all([
+            rec.setUserMontages([userMontage('a')]),
+            rec.setUserMontages([userMontage('b')]),
+            rec.setDraftMontage(SETUP, userMontage('c').template),
+        ])
+        expect(names(rec)).toEqual(['user:b', EegRecording.DRAFT_MONTAGE])
     })
 })

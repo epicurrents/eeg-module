@@ -170,8 +170,16 @@ export class GenericBiosignalMontage {
         this._config = config || {}
         this._template = template
     }
+    get label() { return this._config.label || this.name }
+    set label(value: string) { this._config.label = value }
+    get setup() { return this._setup }
     get sideOrder() { return this._config.sideOrder || 'left' }
     async setSideOrder(_order: string) { return false }
+    /** Takes any template, as the real montage takes a resolved one. */
+    async setTemplate(template: any) {
+        this._template = template
+        return true
+    }
     setInterruptions() {}
     get isActive() { return this._isActive }
     // Dispatches the primitive activation events as the real asset base does, so a caller that must
@@ -376,6 +384,7 @@ export class GenericBiosignalResource {
     _releasingFailedLoad = false
     _retryRun: Promise<boolean> | null = null
     montages: any[] = []
+    activeMontage: any = null
     // Additional internal properties sometimes accessed by the EEG module
     _mutexProps: any = null
     _cacheProps: any = null
@@ -596,6 +605,21 @@ export class GenericBiosignalResource {
                 this.dispatchPropertyChangeEvent('channels', this._channels, this._channels)
             }, this.id)
         }
+    }
+    async removeMontage(name: string) {
+        const montage = this.montages.find(m => m.name === name)
+        if (!montage) {
+            return false
+        }
+        if (this.activeMontage === montage) {
+            this.activeMontage = null
+        }
+        this._setPropertyValue('montages', this.montages.filter(m => m !== montage))
+        await montage.destroy()
+        return true
+    }
+    async setActiveMontage(name: string | null) {
+        this.activeMontage = this.montages.find(m => m.name === name) || null
     }
     // The mock keeps most properties as plain fields and writes those directly. A read-only accessor has no setter
     // to go through, so for one the protected field is written, as the real method does for every property.

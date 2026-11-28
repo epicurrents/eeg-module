@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'vitest'
-import { getElectrodePosition, resolveMontageElectrodes } from '../src/topography/electrodes'
+import {
+    getElectrodePosition,
+    getHomologousElectrode,
+    getInverseDistanceWeights,
+    proposeNeighbours,
+    resolveMontageElectrodes,
+} from '../src/topography/electrodes'
 
 describe('electrodes', () => {
     test('resolves a standard label', () => {
@@ -83,5 +89,48 @@ describe('electrodes', () => {
 
     test('resolveMontageElectrodes returns nothing for a list with no electrodes', () => {
         expect(resolveMontageElectrodes(['EKG', 'EMG']).positions).toHaveLength(0)
+    })
+})
+
+describe('montage editing helpers', () => {
+    const SETUP_1020 = 'fp1,fp2,f3,f4,f7,f8,c3,c4,p3,p4,t7,t8,p7,p8,o1,o2,fz,cz,pz'.split(',')
+
+    test('pair odd and even electrodes as homologues and give the midline none', () => {
+        expect(getHomologousElectrode('Fp1')).toBe('Fp2')
+        expect(getHomologousElectrode('fp2')).toBe('fp1')
+        expect(getHomologousElectrode('ft9')).toBe('ft10')
+        expect(getHomologousElectrode('TP10')).toBe('TP9')
+        expect(getHomologousElectrode('cz')).toBeNull()
+        expect(getHomologousElectrode('ekg')).toBeNull()
+    })
+
+    test('propose the nearest neighbours of an electrode, without itself', () => {
+        expect(new Set(proposeNeighbours('c3', SETUP_1020))).toEqual(new Set(['f3', 'p3', 't7', 'cz']))
+        expect(proposeNeighbours('c3', SETUP_1020, { count: 2 })).toHaveLength(2)
+        expect(proposeNeighbours('c3', SETUP_1020, { maxDistance: 0.01 })).toEqual([])
+        expect(proposeNeighbours('ekg', SETUP_1020)).toEqual([])
+        expect(proposeNeighbours('t7', ['t3', 'c3'])).toEqual(['c3'])
+        // A pair as near as each other is proposed whole or not at all: Fp1 and Fp2 would make five for Fz.
+        expect(new Set(proposeNeighbours('fz', SETUP_1020))).toEqual(new Set(['f3', 'f4', 'cz']))
+        expect(new Set(proposeNeighbours('pz', SETUP_1020))).toEqual(new Set(['p3', 'p4', 'cz']))
+        expect(new Set(proposeNeighbours('fz', SETUP_1020, { count: 5 })))
+            .toEqual(new Set(['f3', 'f4', 'cz', 'fp1', 'fp2']))
+        expect(new Set(proposeNeighbours('cz', SETUP_1020))).toEqual(new Set(['c3', 'c4', 'fz', 'pz']))
+        // Too few to take a pair whole, the nearest are proposed rather than none.
+        expect(proposeNeighbours('fz', SETUP_1020, { count: 1 })).toEqual(['f3'])
+    })
+
+    test('weigh neighbours by inverse distance with a mean weight of 1', () => {
+        const weights = getInverseDistanceWeights('fp1', ['fp2', 'f7', 'ekg'])
+        expect(weights.map(w => w[0])).toEqual(['fp2', 'f7', 'ekg'])
+        expect(weights[2][1]).toBe(1)
+        const [fp2, f7] = [weights[0][1], weights[1][1]]
+        expect((fp2 + f7)/2).toBeCloseTo(1, 3)
+        const d = (a: string, b: string) => {
+            const p = getElectrodePosition(a)!
+            const q = getElectrodePosition(b)!
+            return Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z)
+        }
+        expect(fp2/f7).toBeCloseTo(d('fp1', 'f7')/d('fp1', 'fp2'), 3)
     })
 })

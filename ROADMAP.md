@@ -16,11 +16,11 @@ What remains is a decision rather than a defect: `defaultSetups` still names the
 
 The other montages of the 10-10 array are not bundled — only `rec` exists. An average-reference, longitudinal and transverse montage over the larger array would each need writing, and [src/config/defaults.json](src/config/defaults.json) is a stale catalogue that names a `lpl` path which does not exist and calls the longitudinal montage `dbn`; nothing reads it.
 
-## Grouped montages: the editor and what it will need
+## Grouped montages: what they still need
 
 The bundled montages are grouped templates with a side order and groups the reader shows and hides (see the docs site's EEG module page and core's `util/montage`). Deliberately left for later:
 
-- **A montage editor for the IFCN-25 setup**: a head model with the electrodes, and adding, changing and removing groups and the derivations in them, a homologous pair edited together. Electrode positions exist already in [src/config/topography/](src/config/topography/), and the pairing of a pair's channels by position is the mirror mapping the linked editing needs. The open decision is where an edited montage is kept — browser storage, a per-user platform setting or a deployment's `extraMontages` — which outweighs the drawing.
+- ✅ 2026-11-28 — **A montage editor.** The interface's montage editor builds grouped, alternating and transverse montages on a head model drawn with this package's electrode positions, and an edited montage is kept in the browser and on the user's account. The recording side is `setUserMontages` and `setDraftMontage`; what the editor still leaves out is listed in the interface's ROADMAP.
 - **Hidden groups last as long as the recording.** Persisting them, per montage or per user, belongs with the editor's storage.
 - **sEEG shafts have no side.** A shaft name is not guaranteed to say which hemisphere it is in, so `L`/`R` prefixes are not read as sides; pairing homologous shafts would need the side recorded somewhere reliable, such as the platform's contact positions.
 - **No rebuild while montages precache their signals**, since the output buffer is sized for the channels a montage was set up with. Lifting that needs the montage's output memory released and allocated again on a rebuild.

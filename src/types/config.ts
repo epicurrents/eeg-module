@@ -13,8 +13,6 @@ import {
 } from '@epicurrents/core/types'
 
 export type EegModuleSettings = BaseModuleSettings & CommonBiosignalSettings & {
-    /** Should the active channels be excluded from the average calculation? */
-    excludeActiveFromAvg: boolean
     /** Definition of EEG frequency bands. */
     frequencyBands: { name: string, symbol: string, upperLimit: number }[]
     /**

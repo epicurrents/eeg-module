@@ -73,3 +73,105 @@ export const resolveMontageElectrodes = (labels: string[]) => {
     }
     return { indices, positions }
 }
+
+/** Straight-line distance between two positions, in meters. */
+const distance = (a: Point3D, b: Point3D) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+
+/**
+ * The homologous electrode of the contralateral hemisphere, by the 10-20 numbering: odd numbers lie on the left and
+ * each is paired with the next even number on the right, so Fp1 pairs with Fp2 and FT9 with FT10. A midline electrode
+ * or a name that does not end in a number has none.
+ * @param name - Name of the electrode, in any case; the homologue is returned in the same case.
+ * @returns The name of the homologous electrode, or null.
+ */
+export const getHomologousElectrode = (name: string): string | null => {
+    const match = name.match(/^(.*?[a-z])(\d+)$/i)
+    if (!match) {
+        return null
+    }
+    const number = parseInt(match[2])
+    if (!number) {
+        return null
+    }
+    return `${match[1]}${number % 2 ? number + 1 : number - 1}`
+}
+
+/**
+ * Weights for an individual average reference that make each neighbour count in inverse proportion to its distance
+ * from the electrode, as in Hjorth's source derivation. The weights are scaled to a mean of 1 and rounded to four
+ * decimals; a neighbour whose position is unknown, or that lies at the electrode, gets weight 1.
+ * @param electrode - Name of the electrode the reference is for.
+ * @param neighbours - Names of the neighbouring electrodes.
+ * @returns Each neighbour with its weight, in the order given.
+ */
+export const getInverseDistanceWeights = (electrode: string, neighbours: string[]): [string, number][] => {
+    const origin = getElectrodePosition(electrode)
+    const inverse = neighbours.map(name => {
+        const position = getElectrodePosition(name)
+        const d = origin && position ? distance(origin, position) : 0
+        return d > 0 ? 1/d : null
+    })
+    const known = inverse.filter(w => w !== null) as number[]
+    const mean = known.length ? known.reduce((sum, w) => sum + w, 0)/known.length : 1
+    return neighbours.map((name, i) => {
+        const weight = inverse[i]
+        return [name, weight === null ? 1 : Math.round(weight/mean*1e4)/1e4]
+    })
+}
+
+/**
+ * How much farther, as a fraction of the distance, a candidate can be than the nearest of a group and still be as near
+ * as it. The standard positions put homologous electrodes at distances from a midline electrode that differ by well
+ * under this, Fp1 and Fp2 from Fz by less than half a percent.
+ */
+const NEIGHBOUR_TIE = 0.05
+
+/**
+ * Propose the neighbours of an electrode for an individual average reference: the candidates nearest to it, nearest
+ * first. Candidates as near as each other are proposed together or not at all, so that a midline electrode's neighbours
+ * are the same on both sides rather than one of a pair the count would split; when not even the nearest of them fit,
+ * the nearest are proposed up to the count. Candidates whose position is unknown, and the electrode itself, are never
+ * proposed.
+ * @param electrode - Name of the electrode.
+ * @param candidates - Names of the electrodes to choose from, such as the electrodes of a setup.
+ * @param options - `count`: how many to propose at most (default 4); `maxDistance`: farthest distance in meters to propose from.
+ * @returns Names of the proposed neighbours, or an empty list if the position of the electrode is unknown.
+ */
+export const proposeNeighbours = (
+    electrode: string,
+    candidates: string[],
+    options: { count?: number, maxDistance?: number } = {},
+): string[] => {
+    const origin = getElectrodePosition(electrode)
+    if (!origin) {
+        return []
+    }
+    const self = electrode.trim().toUpperCase()
+    const count = options.count ?? 4
+    const nearest = [] as { d: number, name: string }[]
+    for (const name of new Set(candidates)) {
+        const position = name.trim().toUpperCase() === self ? null : getElectrodePosition(name)
+        if (!position) {
+            continue
+        }
+        const d = distance(origin, position)
+        // A candidate at the electrode's own position is the same electrode under an older name.
+        if (d > 0 && (options.maxDistance === undefined || d <= options.maxDistance)) {
+            nearest.push({ d, name })
+        }
+    }
+    nearest.sort((a, b) => a.d - b.d)
+    const proposed = [] as string[]
+    for (let i = 0; i < nearest.length;) {
+        let end = i + 1
+        while (end < nearest.length && nearest[end].d <= nearest[i].d*(1 + NEIGHBOUR_TIE)) {
+            end++
+        }
+        if (proposed.length + end - i > count) {
+            break
+        }
+        proposed.push(...nearest.slice(i, end).map(n => n.name))
+        i = end
+    }
+    return proposed.length ? proposed : nearest.slice(0, Math.max(0, count)).map(n => n.name)
+}

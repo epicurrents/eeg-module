@@ -67,7 +67,6 @@ const EegSettings: EegModuleSettings = {
         convertPatterns: [] as [string, BiosignalAnnotationEvent][],
         ignorePatterns: [] as string[],
     },
-    excludeActiveFromAvg: false,
     frequencyBands: [
         { name: 'delta', symbol: 'δ', upperLimit: 4 },
         { name: 'theta', symbol: 'θ', upperLimit: 8 },

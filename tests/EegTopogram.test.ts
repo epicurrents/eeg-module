@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import EegTopogram from '../src/topography/EegTopogram'
+import EegTopogram, { projectToHeadDisc } from '../src/topography/EegTopogram'
 import { resolveMontageElectrodes } from '../src/topography/electrodes'
 
 const LABELS = 'Fp1,Fp2,F7,F3,Fz,F4,F8,T7,C3,Cz,C4,T8,P7,P3,Pz,P4,P8,O1,O2'.split(',')
@@ -244,5 +244,23 @@ describe('EegTopogram', () => {
         const shifted = EegTopogram.forPositions(positions, RESOLUTION, { x: 0.02, y: 0, z: 0 })
         expect(shifted).not.toBe(topogram)
         expect(shifted.project(positions[0]).x).not.toBeCloseTo(topogram.project(positions[0]).x, 3)
+    })
+})
+
+describe('projectToHeadDisc', () => {
+    test('places electrodes where a topogram of the same positions draws them', () => {
+        const labels = 'Fp1,Fp2,F3,F4,F7,F8,C3,C4,P3,P4,T7,T8,P7,P8,O1,O2,Fz,Cz,Pz'.split(',')
+        const { positions } = resolveMontageElectrodes(labels)
+        const resolution = 200
+        const topogram = new EegTopogram(positions, resolution)
+        const disc = projectToHeadDisc(positions)
+        disc.forEach((point, i) => {
+            const pixel = topogram.project(positions[i])
+            expect((point.x + 1)*resolution/2 - 0.5).toBeCloseTo(pixel.x, 6)
+            expect((1 - point.y)*resolution/2 - 0.5).toBeCloseTo(pixel.y, 6)
+        })
+        // Up is the nose and right the subject's right.
+        expect(disc[labels.indexOf('Fz')].y).toBeGreaterThan(0)
+        expect(disc[labels.indexOf('C4')].x).toBeGreaterThan(0)
     })
 })

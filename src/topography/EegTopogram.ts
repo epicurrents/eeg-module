@@ -224,6 +224,40 @@ const fitSphereOrigin = (positions: Point3D[]): Point3D => {
     return drift <= MAX_ORIGIN_DRIFT ? fitted : DEFAULT_ORIGIN
 }
 
+/**
+ * The azimuthal-equidistant projection of a point about a sphere origin: the polar angle from the pole as a radius,
+ * where 1 is the head circle, and the point's direction in the image plane, `x` towards the subject's right and `y`
+ * towards the nose.
+ */
+const projectAbout = (point: Point3D, c: Point3D, basis: ProjectionBasis) => {
+    const d = normalize({ x: point.x - c.x, y: point.y - c.y, z: point.z - c.z })
+    const { anterior, pole, right } = basis
+    const [ux, uy, uz] = [dot3(d, right), dot3(d, anterior), dot3(d, pole)]
+    const pol = Math.acos(uz < -1 ? -1 : uz > 1 ? 1 : uz)
+    const radius = pol/(Math.PI/2)
+    const az = Math.atan2(uy, ux)
+    return { radius, x: radius*Math.cos(az), y: radius*Math.sin(az) }
+}
+
+/**
+ * Project electrode positions onto the top-down head disc the topogram is drawn on, without building a topogram: for
+ * a view that places electrodes, such as a montage editor, the interpolation operator would be wasted work. The
+ * projection and its origin are the topogram's own, so the electrodes land where a topogram of the same positions
+ * draws them.
+ * @param positions - Electrode positions in head coordinates.
+ * @param origin - Center of the head sphere; defaults to the fit a topogram of the same positions makes.
+ * @returns For each position, its place on the disc in head radii, `x` towards the subject's right and `y` towards
+ *          the nose.
+ */
+export const projectToHeadDisc = (positions: Point3D[], origin?: Point3D) => {
+    const c = origin ?? fitSphereOrigin(positions)
+    const basis = projectionBasis(c)
+    return positions.map(position => {
+        const { x, y } = projectAbout(position, c, basis)
+        return { x, y }
+    })
+}
+
 export default class EegTopogram implements EegTopogramInterface {
     /**
      * Get a topogram for the given geometry, building it only if an identical one is not already cached.
@@ -525,15 +559,9 @@ export default class EegTopogram implements EegTopogramInterface {
      *          head circle.
      */
     project (point: Point3D) {
-        const c = this._origin
-        const d = normalize({ x: point.x - c.x, y: point.y - c.y, z: point.z - c.z })
-        const { anterior, pole, right } = this._basis
-        const [ux, uy, uz] = [dot3(d, right), dot3(d, anterior), dot3(d, pole)]
-        const pol = Math.acos(uz < -1 ? -1 : uz > 1 ? 1 : uz)
-        const radius = pol/(Math.PI/2)
-        const az = Math.atan2(uy, ux)
-        const gx = radius/this._extent*Math.cos(az)
-        const gy = radius/this._extent*Math.sin(az)
+        const { radius, x, y } = projectAbout(point, this._origin, this._basis)
+        const gx = x/this._extent
+        const gy = y/this._extent
         return {
             radius,
             x: (gx + 1)*this._resolution/2 - 0.5,

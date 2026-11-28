@@ -20,6 +20,7 @@ import {
     resolveMontageTemplate,
     resolveTrendEpochLength,
     trendCoveredEnd,
+    validateMontageTemplate,
 } from '@epicurrents/core/util'
 import type {
     AnnotationEventTemplate,
@@ -58,7 +59,7 @@ import {
     EegTrend,
     EegVideo,
 } from './components'
-import type { EegModuleSettings, EegResource, TrendDerivation } from './types'
+import type { EegModuleSettings, EegResource, EegUserMontage, TrendDerivation } from './types'
 import Log from 'scoped-event-log'
 
 const SCOPE = 'EegRecording'
@@ -123,6 +124,10 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
         ]],
     ])
     static readonly EXTRA_SETUPS = [] as ConfigBiosignalSetup[]
+    /** Name of the montage a template being edited is previewed in; see {@link setDraftMontage}. */
+    static readonly DRAFT_MONTAGE = 'user:draft'
+    /** Prefix of the name of every montage a user has defined; it keeps their names apart from the shipped ones. */
+    static readonly USER_MONTAGE_PREFIX = 'user:'
     /**
      * Whether `study` carries what a recording is built from: a name, and the channels and the header in `meta`.
      * @param study - The study context to check.
@@ -190,6 +195,13 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
      *  property-change handler both fire in the same synchronous turn. */
     protected _trendSetupScheduled = false
     protected _setups: BiosignalSetup[] = []
+    /**
+     * Changes to the user's montages and the draft, run one at a time: each removes and adds montages, which would
+     * interleave if a second change started while the first awaits its montages.
+     */
+    protected _userMontageQueue = Promise.resolve() as Promise<unknown>
+    /** The user's montages on this recording by name, each with the setup and template it was last made from. */
+    protected _userMontages = new Map<string, string>()
     protected _videos: EegVideo[] = []
     /** Dedicated trend service — created on first activation, shared by all trends. */
     protected _trendService: import('@epicurrents/core/types').BiosignalTrendService | null = null
@@ -1033,6 +1045,60 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
     }
 
     /**
+     * Make or update the user montage its template names, after checking the template against the setup. A montage of
+     * that name already on the same setup takes the new template in place, which keeps its worker; otherwise the
+     * montage is made anew, and made active again if the one it replaces was.
+     * @param setup - Name of the setup the montage is for.
+     * @param template - The montage's grouped template, as the user defined it.
+     * @returns The montage, or null if it could not be made, and what was wrong with the template.
+     */
+    protected async _applyUserMontage (
+        setup: string,
+        template: BiosignalMontageGroupedTemplate,
+    ): Promise<{ montage: BiosignalMontage | null, problems: string[] }> {
+        const known = this._setups.find(s => s.name === setup)
+        if (!known) {
+            return { montage: null, problems: [`Setup '${setup}' is not part of this recording.`] }
+        }
+        // The setup's channels this recording lacks are still the setup's, and a montage of it simply goes without them.
+        const channels = [...known.channels, ...known.missingChannels].map(c => c.name)
+        const { problems, template: valid } = validateMontageTemplate(template, channels)
+        if (!valid) {
+            return { montage: null, problems }
+        }
+        const name = valid.name
+        const resolved = resolveMontageTemplate(valid, base => this._findMontageTemplate(setup, base))
+        if (!resolved) {
+            return { montage: null, problems: [...problems, `Base montage '${valid.base}' is not available.`] }
+        }
+        // The draft is not one of the user's montages, which `setUserMontages` removes when its list leaves them out.
+        const track = (made: string) => {
+            if (made !== EegRecording.DRAFT_MONTAGE) {
+                this._userMontages.set(made, JSON.stringify([setup, template]))
+            }
+        }
+        const existing = this.montages.find(m => m.name === name)
+        if (existing?.setup.name === setup && (await existing.setTemplate(resolved))) {
+            existing.label = valid.label
+            this._registerMontageTemplate(setup, valid)
+            track(name)
+            return { montage: existing, problems }
+        }
+        const wasActive = !!existing && this.activeMontage === existing
+        if (existing) {
+            await this.removeMontage(name)
+        }
+        const montage = await this.addMontage(name, valid.label, setup, valid)
+        if (montage) {
+            track(name)
+            if (wasActive) {
+                await this.setActiveMontage(name)
+            }
+        }
+        return { montage, problems }
+    }
+
+    /**
      * The template named `name` in the setup `setup`: one a montage of the recording was made from, or failing that a
      * default or an extra montage of the setup.
      * @param setup - Name of the setup.
@@ -1048,6 +1114,13 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
                              ? Object.values(defaults).find(t => t.name === name) || defaults[name]
                              : undefined
         return fromDefaults || EegRecording.EXTRA_MONTAGES.get(setup)?.find(t => t.name === name) || null
+    }
+
+    /** Run a change to the user's montages or the draft once the changes before it have finished. */
+    protected _queueUserMontageChange<T> (change: () => Promise<T>) {
+        const next = this._userMontageQueue.then(change)
+        this._userMontageQueue = next.catch(() => undefined)
+        return next
     }
 
     /**
@@ -1875,6 +1948,67 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
         this._labels.length = 0
         this._videos.length = 0
         Log.debug(`All buffers released from ${this.name}`, SCOPE)
+    }
+
+    async removeMontage (name: string) {
+        const montage = this.montages.find(m => m.name === name)
+        if (!(await super.removeMontage(name))) {
+            return false
+        }
+        this._montageTemplates.get(montage?.setup.name || '')?.delete(name)
+        this._userMontages.delete(name)
+        return true
+    }
+
+    async setDraftMontage (setup: string, template: BiosignalMontageGroupedTemplate | null) {
+        return this._queueUserMontageChange(async () => {
+            const name = EegRecording.DRAFT_MONTAGE
+            if (template === null) {
+                await this.removeMontage(name)
+                return { montage: null, problems: [] as string[] }
+            }
+            const draft = this.montages.find(m => m.name === name) || null
+            const made = await this._applyUserMontage(setup, { ...template, name })
+            return { montage: made.montage || draft, problems: made.problems }
+        })
+    }
+
+    async setUserMontages (montages: EegUserMontage[]) {
+        return this._queueUserMontageChange(async () => {
+            const problems = {} as Record<string, string[]>
+            const wanted = new Map<string, EegUserMontage>()
+            for (const montage of montages) {
+                const name = montage?.template?.name
+                if (
+                    typeof name !== 'string' || !name.startsWith(EegRecording.USER_MONTAGE_PREFIX)
+                    || name === EegRecording.DRAFT_MONTAGE
+                ) {
+                    Log.warn(
+                        `A user montage must be named '${EegRecording.USER_MONTAGE_PREFIX}<id>'; it was ignored.`,
+                        SCOPE,
+                    )
+                    continue
+                }
+                // A montage for a setup the recording does not have is for another recording.
+                if (this._setups.some(s => s.name === montage.setup)) {
+                    wanted.set(name, montage)
+                }
+            }
+            for (const name of [...this._userMontages.keys()]) {
+                if (!wanted.has(name)) {
+                    await this.removeMontage(name)
+                }
+            }
+            // A montage built on another of the user's montages is made after its base, which it is resolved against.
+            const ordered = [...wanted].sort(([, a], [, b]) => Number(!!a.template.base) - Number(!!b.template.base))
+            for (const [name, { setup, template }] of ordered) {
+                if (this._userMontages.get(name) === JSON.stringify([setup, template])) {
+                    continue
+                }
+                problems[name] = (await this._applyUserMontage(setup, template)).problems
+            }
+            return problems
+        })
     }
 
     unload () {

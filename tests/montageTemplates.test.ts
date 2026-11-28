@@ -1,14 +1,14 @@
 /**
- * Unit tests for the bundled montage templates. Each is a grouped template, and expanded in the left-first order it
- * has to equal its flat fixture under `fixtures/flat-montages/`: the same channels in the same order, and the same
- * layout.
+ * Unit tests for the bundled montage templates. Each is a grouped template, and expanded in the left-first order with
+ * its references resolved it has to equal its flat fixture under `fixtures/flat-montages/`: the same channels in the
+ * same order, and the same layout.
  * @package    epicurrents/eeg-module
  * @copyright  2026 Sampsa Lohi
  * @license    Apache-2.0
  */
 
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { expandMontageTemplate, isGroupedTemplate } from '#core-source/util/montage'
+import { expandMontageTemplate, isGroupedTemplate, resolveMontageReferences } from '#core-source/util/montage'
 import type {
     BiosignalChannelTemplate,
     BiosignalMontageGroupedTemplate,
@@ -61,7 +61,7 @@ describe('bundled montage templates', () => {
     test.each(CASES)('%s is a grouped template that expands to its flat fixture', (_name, tpl, old) => {
         const warn = vi.spyOn(Log, 'warn')
         expect(isGroupedTemplate(grouped(tpl))).toBe(true)
-        const expanded = expandMontageTemplate(grouped(tpl))
+        const expanded = resolveMontageReferences(expandMontageTemplate(grouped(tpl)))
         const before = flat(old)
         expect(withoutPairs(expanded)).toEqual(before.channels)
         expect(expanded.name).toBe(before.name)

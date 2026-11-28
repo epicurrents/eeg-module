@@ -151,6 +151,29 @@ export interface EegResource extends BiosignalResource {
      * @returns Promise that resolves with true if the worker was prepared successfully.
      */
     prepare (options?: UrlAccessOptions): Promise<boolean>
+    /**
+     * Preview a montage being edited as the montage named `EegRecording.DRAFT_MONTAGE`, or remove the preview. The
+     * template is checked as a user montage is, and the draft takes each new template in place, so previewing it
+     * again and again costs no new worker. A template that cannot be used leaves the draft as it was.
+     * @param setup - Name of the setup the montage is for.
+     * @param template - The montage's grouped template, whatever its name; null removes the draft.
+     * @returns Promise that resolves with the draft montage, null if there is none, and what was wrong with the
+     *          template.
+     */
+    setDraftMontage (setup: string, template: BiosignalMontageGroupedTemplate | null): Promise<{
+        montage: BiosignalMontage | null
+        problems: string[]
+    }>
+    /**
+     * Make the montages a user has defined available on this recording. The list replaces the previous one: a montage
+     * no longer in it is removed, a changed one is rebuilt in place, and one for a setup the recording does not have is
+     * left out. Each template is checked before it is used, since it comes from the user's storage, and its name must
+     * start with `EegRecording.USER_MONTAGE_PREFIX`. Changes run one at a time, in the order they were asked for. The
+     * montages can only be made once the recording has set up its own; see {@link montagesReady}.
+     * @param montages - The user's montages.
+     * @returns Promise that resolves with what was wrong with each montage that was made or changed, by name.
+     */
+    setUserMontages (montages: EegUserMontage[]): Promise<Record<string, string[]>>
 }
 
 /** An annotation event on an EEG resource. The modality adds no members of its own to the base event. */
@@ -158,6 +181,13 @@ export type EegResourceEvent = BiosignalAnnotationEvent
 
 export type EegStudyProperties = BiosignalStudyProperties & {
     videos?: VideoAttachment[]
+}
+/** A montage a user has defined, for the setup it was made on. */
+export type EegUserMontage = {
+    /** Name of the setup the montage is for. */
+    setup: string
+    /** The montage's grouped template; its name starts with `EegRecording.USER_MONTAGE_PREFIX`. */
+    template: BiosignalMontageGroupedTemplate
 }
 
 export {

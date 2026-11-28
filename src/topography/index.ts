@@ -6,15 +6,25 @@
  */
 
 import EegSurfaceFieldMap from './EegSurfaceFieldMap'
-import EegTopogram from './EegTopogram'
+import EegTopogram, { projectToHeadDisc } from './EegTopogram'
 import { DEFAULT_DIVERGING_RAMP, rampFromHex, rampFromSettingsColors, sampleRamp } from './colorRamp'
-import { getElectrodePosition, resolveMontageElectrodes } from './electrodes'
+import {
+    getElectrodePosition,
+    getHomologousElectrode,
+    getInverseDistanceWeights,
+    proposeNeighbours,
+    resolveMontageElectrodes,
+} from './electrodes'
 
 export {
     DEFAULT_DIVERGING_RAMP,
     EegSurfaceFieldMap,
     EegTopogram,
     getElectrodePosition,
+    getHomologousElectrode,
+    getInverseDistanceWeights,
+    projectToHeadDisc,
+    proposeNeighbours,
     rampFromHex,
     rampFromSettingsColors,
     resolveMontageElectrodes,

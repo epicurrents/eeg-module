@@ -52,4 +52,5 @@ export {
     isGroupedTemplate,
     listMontageGroups,
     resolveMontageTemplate,
+    validateMontageTemplate,
 } from '#core-source/util/montage'
