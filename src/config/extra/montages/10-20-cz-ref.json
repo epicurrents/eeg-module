@@ -10,39 +10,82 @@
         "chest", "ecgl", "ecgr", "ekg", "emg", "eog", "loc", "res", "roc",
         "ps"
     ],
-    "channels":  [
-        { "name": "fp1-cz", "label": "Fp1-Cz", "active": "fp1", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "f3-cz", "label": "F3-Cz", "active": "f3", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "f7-cz", "label": "F7-Cz", "active": "f7", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "t7-cz", "label": "T7-Cz", "active": "t7", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "c3-cz", "label": "C3-Cz", "active": "c3", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "p3-cz", "label": "P3-Cz", "active": "p3", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "p7-cz", "label": "P7-Cz", "active": "p7", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "o1-cz", "label": "O1-Cz", "active": "o1", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "f9-cz", "label": "F9-Cz", "active": "f9", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "t9-cz", "label": "T9-Cz", "active": "t9", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "p9-cz", "label": "P9-Cz", "active": "p9", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "fz-cz", "label": "Fz-Cz", "active": "fz", "reference": ["cz"], "modality": "eeg", "laterality": "z", "unit": "uV" },
-        { "name": "pz-cz", "label": "Pz-Cz", "active": "pz", "reference": ["cz"], "modality": "eeg", "laterality": "z", "unit": "uV" },
-        { "name": "fp2-cz", "label": "Fp2-Cz", "active": "fp2", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "f4-cz", "label": "F4-Cz", "active": "f4", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "f8-cz", "label": "F8-Cz", "active": "f8", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "t8-cz", "label": "T8-Cz", "active": "t8", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "c4-cz", "label": "C4-Cz", "active": "c4", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "p4-cz", "label": "P4-Cz", "active": "p4", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "p8-cz", "label": "P8-Cz", "active": "p8", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "o2-cz", "label": "O2-Cz", "active": "o2", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "f10-cz", "label": "F10-Cz", "active": "f10", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "t10-cz", "label": "T10-Cz", "active": "t10", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "p10-cz", "label": "P10-Cz", "active": "p10", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "res", "label": "RESP", "active": "res", "reference": [], "modality": "res", "unit": "uV" },
-        { "name": "eog", "label": "EOG", "active": "eog", "reference": [], "modality": "eog", "unit": "uV" },
-        { "name": "eog-bp", "label": "EOG", "active": "roc", "reference": ["loc"], "modality": "eog", "unit": "uV" },
-        { "name": "ekg", "label": "EKG", "active": "ekg", "reference": [], "modality": "ekg", "unit": "uV" },
-        { "name": "ekg-bp", "label": "EKG", "active": "ecgr", "reference": ["ecgl"], "modality": "ekg", "unit": "uV" },
-        { "name": "emg", "label": "EMG", "active": "emg", "reference": [], "modality": "emg", "unit": "uV" },
-        { "name": "ps", "label": "Photic", "active": "ps", "reference": [], "polarity": 1, "modality": "act" },
-        { "name": "annotations", "label": "Annotations", "active": "annotations", "reference": [], "modality": "meta" }
+    "groups": [
+        {
+            "name": "hemisphere", "label": "Hemisphere", "laterality": "s",
+            "channels": [
+                { "name": "fp1-cz", "label": "Fp1-Cz", "active": "fp1", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "f3-cz", "label": "F3-Cz", "active": "f3", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "f7-cz", "label": "F7-Cz", "active": "f7", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "t7-cz", "label": "T7-Cz", "active": "t7", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "c3-cz", "label": "C3-Cz", "active": "c3", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "p3-cz", "label": "P3-Cz", "active": "p3", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "p7-cz", "label": "P7-Cz", "active": "p7", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "o1-cz", "label": "O1-Cz", "active": "o1", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" }
+            ]
+        },
+        {
+            "name": "inferior", "label": "Inferior temporal", "laterality": "s",
+            "channels": [
+                { "name": "f9-cz", "label": "F9-Cz", "active": "f9", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "t9-cz", "label": "T9-Cz", "active": "t9", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "p9-cz", "label": "P9-Cz", "active": "p9", "reference": ["cz"], "modality": "eeg", "laterality": "s", "unit": "uV" }
+            ]
+        },
+        {
+            "name": "midline", "label": "Midline", "laterality": "z",
+            "channels": [
+                { "name": "fz-cz", "label": "Fz-Cz", "active": "fz", "reference": ["cz"], "modality": "eeg", "laterality": "z", "unit": "uV" },
+                { "name": "pz-cz", "label": "Pz-Cz", "active": "pz", "reference": ["cz"], "modality": "eeg", "laterality": "z", "unit": "uV" }
+            ]
+        },
+        {
+            "name": "hemisphere", "label": "Hemisphere", "laterality": "d",
+            "channels": [
+                { "name": "fp2-cz", "label": "Fp2-Cz", "active": "fp2", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "f4-cz", "label": "F4-Cz", "active": "f4", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "f8-cz", "label": "F8-Cz", "active": "f8", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "t8-cz", "label": "T8-Cz", "active": "t8", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "c4-cz", "label": "C4-Cz", "active": "c4", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "p4-cz", "label": "P4-Cz", "active": "p4", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "p8-cz", "label": "P8-Cz", "active": "p8", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "o2-cz", "label": "O2-Cz", "active": "o2", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" }
+            ]
+        },
+        {
+            "name": "inferior", "label": "Inferior temporal", "laterality": "d",
+            "channels": [
+                { "name": "f10-cz", "label": "F10-Cz", "active": "f10", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "t10-cz", "label": "T10-Cz", "active": "t10", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "p10-cz", "label": "P10-Cz", "active": "p10", "reference": ["cz"], "modality": "eeg", "laterality": "d", "unit": "uV" }
+            ]
+        },
+        {
+            "name": "polygraphic", "label": "Polygraphic", "laterality": "",
+            "channels": [
+                { "name": "res", "label": "RESP", "active": "res", "reference": [], "modality": "res", "unit": "uV" },
+                { "name": "eog", "label": "EOG", "active": "eog", "reference": [], "modality": "eog", "unit": "uV" },
+                { "name": "eog-bp", "label": "EOG", "active": "roc", "reference": ["loc"], "modality": "eog", "unit": "uV" },
+                { "name": "ekg", "label": "EKG", "active": "ekg", "reference": [], "modality": "ekg", "unit": "uV" },
+                { "name": "ekg-bp", "label": "EKG", "active": "ecgr", "reference": ["ecgl"], "modality": "ekg", "unit": "uV" },
+                { "name": "emg", "label": "EMG", "active": "emg", "reference": [], "modality": "emg", "unit": "uV" },
+                { "name": "ps", "label": "Photic", "active": "ps", "reference": [], "polarity": 1, "modality": "act" }
+            ]
+        },
+        {
+            "name": "annotations", "label": "Annotations", "laterality": "",
+            "channels": [
+                { "name": "annotations", "label": "Annotations", "active": "annotations", "reference": [], "modality": "meta" }
+            ]
+        }
+    ],
+    "layout": [
+        { "name":  "hemisphere", "primary":  true },
+        { "name":  "inferior", "primary":  true },
+        "midline",
+        { "name":  "hemisphere", "secondary":  true },
+        { "name":  "inferior", "secondary":  true },
+        "polygraphic"
     ],
     "reference": {
         "common": true,
@@ -50,6 +93,5 @@
         "label": "REF",
         "type": "measured common",
         "unit": "uV"
-    },
-    "layout": [ 8, 3, 2, 8, 3, 7 ]
+    }
 }

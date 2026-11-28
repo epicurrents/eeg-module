@@ -7,6 +7,7 @@
 
 import {
     type BaseModuleSettings,
+    type BiosignalMontageSideOrder,
     type CommonBiosignalSettings,
     type SettingsColor,
 } from '@epicurrents/core/types'
@@ -29,6 +30,11 @@ export type EegModuleSettings = BaseModuleSettings & CommonBiosignalSettings & {
      * cause cycles to run at greater intervals when loading new signal data.
      */
     minNewSignalCacheCycleLength: number
+    /**
+     * The side of the head whose channels a montage built from a grouped template shows first: `left` (the ACNS
+     * standard) or `right`. A change rebuilds every such montage of every open recording.
+     */
+    montageSideOrder: BiosignalMontageSideOrder
     /**
      * When true, skip loading the default setups and montages (e.g. the 10-20 system)
      * on recording activation. Use this when the project provides its own complete

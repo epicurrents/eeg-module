@@ -42,3 +42,14 @@ export function trendCoveredEnd (cachedEnd: number, epochLength: number, step: n
     return cachedEnd >= epochLength ? Math.floor((cachedEnd - epochLength) / step + 1e-9) * step + epochLength : 0
 }
 
+
+/**
+ * The grouped-template helpers are core's own, since the montage templates this package ships are only meaningful as
+ * core expands them.
+ */
+export {
+    expandMontageTemplate,
+    isGroupedTemplate,
+    listMontageGroups,
+    resolveMontageTemplate,
+} from '#core-source/util/montage'

@@ -43,6 +43,9 @@ const freshScaling = (scaling: TrendEpochScaling): TrendEpochScaling => {
 }
 
 const EegSettings: EegModuleSettings = {
+    _userDefinable: {
+        montageSideOrder: String,
+    },
     defaultMontages: {
         // Keyed by setup name; a setup absent from `defaultSetups` contributes nothing, so the 10-10
         // entry costs a deployment that does not select the setup nothing.
@@ -81,6 +84,7 @@ const EegSettings: EegModuleSettings = {
     filterPaddingSeconds: 10,
     maxNewSignalCacheCycleLength: 300,
     minNewSignalCacheCycleLength: 60,
+    montageSideOrder: 'left',
     precacheMontages: 0,
     showHiddenChannels: false,
     showMissingChannels: false,

@@ -156,6 +156,8 @@ export class GenericBiosignalMontage {
     recording: any
     _setup: any
     _config: any
+    /** The template the montage was given, as the recording passed it. */
+    _template: any
     channels: any[] = []
     _isActive: boolean = false
     pageLength: number | null = null
@@ -166,7 +168,10 @@ export class GenericBiosignalMontage {
         this.recording = recording
         this._setup = setup
         this._config = config || {}
+        this._template = template
     }
+    get sideOrder() { return this._config.sideOrder || 'left' }
+    async setSideOrder(_order: string) { return false }
     setInterruptions() {}
     get isActive() { return this._isActive }
     // Dispatches the primitive activation events as the real asset base does, so a caller that must

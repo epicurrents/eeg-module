@@ -15,7 +15,9 @@ import { TrendService } from '@epicurrents/core/assets'
 import {
     calculateSignalOffsets,
     INDEX_NOT_ASSIGNED,
+    isGroupedTemplate,
     MB_BYTES,
+    resolveMontageTemplate,
     resolveTrendEpochLength,
     trendCoveredEnd,
 } from '@epicurrents/core/util'
@@ -27,6 +29,7 @@ import type {
     BiosignalConfig,
     BiosignalDataService,
     BiosignalMontage,
+    BiosignalMontageGroupedTemplate,
     BiosignalMontageTemplate,
     BiosignalSetup,
     BiosignalTrend,
@@ -82,21 +85,24 @@ import DEFAULT_1020_TRV from '#config/defaults/10-20/montages/trv.json'
 import EXTRA_1020_CZREF from '#config/extra/montages/10-20-cz-ref.json'
 import EXTRA_1020_LAPLACIAN from '#config/extra/montages/10-20-laplacian.json'
 
+/** A montage template, flat or grouped. */
+type MontageTemplate = BiosignalMontageTemplate | BiosignalMontageGroupedTemplate
+
 /**
  * EEG recording resource.
  */
 export default class EegRecording extends GenericBiosignalResource implements EegResource {
     static readonly DEFAULT_MONTAGES = new Map<string, {
         setup: ConfigBiosignalSetup,
-        montages: { [montage: string]: BiosignalMontageTemplate },
+        montages: { [montage: string]: MontageTemplate },
     }>([
         ['default:10-20', {
             setup: DEFAULT_1020 as ConfigBiosignalSetup,
             montages: {
-                avg: DEFAULT_1020_AVG as BiosignalMontageTemplate,
-                lon: DEFAULT_1020_LON as BiosignalMontageTemplate,
-                rec: DEFAULT_1020_REC as BiosignalMontageTemplate,
-                trv: DEFAULT_1020_TRV as BiosignalMontageTemplate,
+                avg: DEFAULT_1020_AVG as MontageTemplate,
+                lon: DEFAULT_1020_LON as MontageTemplate,
+                rec: DEFAULT_1020_REC as MontageTemplate,
+                trv: DEFAULT_1020_TRV as MontageTemplate,
             }
         }],
         // The 10-10 array, for a recording whose montages reach past the 19 electrodes of the 10-20
@@ -106,14 +112,14 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
         ['default:10-10', {
             setup: DEFAULT_1010 as ConfigBiosignalSetup,
             montages: {
-                rec: DEFAULT_1010_REC as BiosignalMontageTemplate,
+                rec: DEFAULT_1010_REC as MontageTemplate,
             }
         }]
     ])
-    static readonly EXTRA_MONTAGES = new Map<string, BiosignalMontageTemplate[]>([
+    static readonly EXTRA_MONTAGES = new Map<string, MontageTemplate[]>([
         ['default:10-20', [
-            EXTRA_1020_CZREF as BiosignalMontageTemplate,
-            EXTRA_1020_LAPLACIAN as BiosignalMontageTemplate,
+            EXTRA_1020_CZREF as MontageTemplate,
+            EXTRA_1020_LAPLACIAN as MontageTemplate,
         ]],
     ])
     static readonly EXTRA_SETUPS = [] as ConfigBiosignalSetup[]
@@ -134,6 +140,11 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
     protected _getWorker: (() => Worker | null) | null
     /** Header of the recording's file, read from the study; null until the study has been read. */
     protected _headers: GenericBiosignalHeader | null = null
+    /**
+     * Templates of the montages added to the recording, by setup name and template name, so that a grouped template
+     * naming a base can be resolved against a montage added before it.
+     */
+    protected _montageTemplates = new Map<string, Map<string, MontageTemplate>>()
     /** Set once initial setup has added every montage the recording makes for itself; see {@link montagesReady}. */
     protected _montagesReady = false
     /**
@@ -217,6 +228,12 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
         if (config.formatHeader) {
             this._formatHeader = config.formatHeader
         }
+        // Grouped montages follow the reader's side order; the handler is removed with the recording.
+        window.__EPICURRENTS__?.RUNTIME?.SETTINGS.addPropertyUpdateHandler(
+            'eeg.montageSideOrder',
+            () => this._applyMontageSideOrder(),
+            this.id,
+        )
         // Listen to is-active changes.
         this.addEventListener(AssetEvents.ACTIVATE, () => {
             // The ACTIVATE event fires for both 'before' and 'after' phases. Skip 'before':
@@ -1001,10 +1018,59 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
         }
     }
 
+    /** Give every montage of the recording the side order the settings hold. */
+    protected _applyMontageSideOrder () {
+        const order = this._SETTINGS?.montageSideOrder
+        if (order !== 'left' && order !== 'right') {
+            Log.warn(`Montage side order '${String(order)}' is neither 'left' nor 'right'; it was ignored.`, SCOPE)
+            return
+        }
+        for (const montage of this.montages) {
+            montage.setSideOrder(order).catch((e: unknown) => {
+                Log.error(`Changing the side order of montage '${montage.name}' failed.`, SCOPE, asError(e))
+            })
+        }
+    }
+
+    /**
+     * The template named `name` in the setup `setup`: one a montage of the recording was made from, or failing that a
+     * default or an extra montage of the setup.
+     * @param setup - Name of the setup.
+     * @param name - Name of the template.
+     */
+    protected _findMontageTemplate (setup: string, name: string): MontageTemplate | null {
+        const added = this._montageTemplates.get(setup)?.get(name)
+        if (added) {
+            return added
+        }
+        const defaults = EegRecording.DEFAULT_MONTAGES.get(setup)?.montages
+        const fromDefaults = defaults
+                             ? Object.values(defaults).find(t => t.name === name) || defaults[name]
+                             : undefined
+        return fromDefaults || EegRecording.EXTRA_MONTAGES.get(setup)?.find(t => t.name === name) || null
+    }
+
+    /**
+     * Make `template` available as a base to the grouped templates of the setup `setup`, without making a montage of
+     * it. A montage that only exists to be built from, such as every sensor group of a helmet, is registered this way.
+     * @param setup - Name of the setup.
+     * @param template - The template, registered under its name.
+     */
+    protected _registerMontageTemplate (setup: string, template: MontageTemplate) {
+        if (typeof template.name !== 'string' || !template.name) {
+            Log.warn(`A montage template without a name cannot be registered for setup '${setup}'.`, SCOPE)
+            return
+        }
+        const templates = this._montageTemplates.get(setup) || new Map<string, MontageTemplate>()
+        templates.set(template.name, template)
+        this._montageTemplates.set(setup, templates)
+    }
+
     /**
      * Find or create the montage `name` and commission its worker-side cache, without publishing it on `montages`.
      * A montage this creates is appended to `created`, and the caller publishes the list; an existing one, in
-     * `montages` or already in `created`, is wired again instead, since the cache may have been set up anew.
+     * `montages` or already in `created`, is wired again instead, since the cache may have been set up anew. A grouped
+     * template naming a base is resolved against the templates of the same setup, so its base is added first.
      * @param created - Montages created by this caller and not yet published; checked for `name` and appended to.
      * @returns The montage, or null if it cannot be made.
      */
@@ -1012,7 +1078,7 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
         name: string,
         label: string,
         setup: BiosignalSetup | string,
-        template: BiosignalMontageTemplate | undefined,
+        template: MontageTemplate | undefined,
         config: ConfigMapChannels | undefined,
         created: EegMontage[],
     ) {
@@ -1039,11 +1105,23 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
             }
             setup = cachedSetup
         }
+        const setupName = setup.name
+        let resolved = template
+        if (template && isGroupedTemplate(template)) {
+            resolved = resolveMontageTemplate(template, base => this._findMontageTemplate(setupName, base)) ?? undefined
+            if (!resolved) {
+                Log.error(`Montage '${name}' could not be made from its template.`, SCOPE)
+                return null
+            }
+        }
+        if (template) {
+            this._registerMontageTemplate(setupName, template)
+        }
         const montage = new EegMontage(
             name, this, setup,
-            template,
+            resolved,
             this._memoryManager || undefined,
-            { label: label }
+            { label: label, sideOrder: this._SETTINGS?.montageSideOrder }
         )
         montage.mapChannels(config)
         // The worker-side cache is commissioned before the montage is published on the `montages` property, and that
@@ -1687,7 +1765,7 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
         name: string,
         label: string,
         setup: BiosignalSetup | string,
-        template?: BiosignalMontageTemplate,
+        template?: MontageTemplate,
         config?: ConfigMapChannels
     ) {
         const created: EegMontage[] = []
@@ -1737,6 +1815,7 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
         // The trend worker is the recording's own, outside the montages the base class tears down. A refused shutdown
         // still lets the rest of the recording go.
         this.removeAllTrends()
+        window.__EPICURRENTS__?.RUNTIME?.SETTINGS.removeAllPropertyUpdateHandlersFor(this.id)
         this._getWorker = null
         // A trend service still being set up finds its run superseded and shuts itself down.
         this._trendServiceRun++

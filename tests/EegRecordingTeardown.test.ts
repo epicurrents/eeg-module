@@ -27,9 +27,10 @@ vi.mock('@epicurrents/core/assets', async (importOriginal) => ({
 
 import EegRecording from '../src/EegRecording'
 import { eegStudy } from './eegStudy'
+import { SETTINGS_HANDLERS } from './mocks/settings'
 
 ;(window as unknown as { __EPICURRENTS__: unknown }).__EPICURRENTS__ = {
-    RUNTIME: { SETTINGS: { modules: { eeg: {} }, app: {} } },
+    RUNTIME: { SETTINGS: { ...SETTINGS_HANDLERS, modules: { eeg: {} }, app: {} } },
 }
 
 const CHANNELS = [

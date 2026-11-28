@@ -13,6 +13,7 @@ import type { BiosignalChannel } from '@epicurrents/core/types'
 import Log from 'scoped-event-log'
 import EegRecording from '../src/EegRecording'
 import { eegStudy } from './eegStudy'
+import { SETTINGS_HANDLERS } from './mocks/settings'
 
 const MB = 1024*1024
 /** Lock cell plus the five mutex meta fields, as the budget counts them. */
@@ -22,7 +23,9 @@ const DATA_FIELDS = 4
 
 const setRuntime = (maxLoadCacheSize: number, dataBlockDuration = 3600) => {
     ;(window as unknown as { __EPICURRENTS__: unknown }).__EPICURRENTS__ = {
-        RUNTIME: { SETTINGS: { modules: { eeg: {} }, app: { maxLoadCacheSize, dataBlockDuration } } },
+        RUNTIME: {
+            SETTINGS: { ...SETTINGS_HANDLERS, modules: { eeg: {} }, app: { maxLoadCacheSize, dataBlockDuration } },
+        },
     }
 }
 

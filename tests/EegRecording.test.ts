@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it, test, vi } from 'vitest'
 import EegRecording from '../src/EegRecording'
 import { eegStudy } from './eegStudy'
+import { SETTINGS_HANDLERS } from './mocks/settings'
 
 // `window.__EPICURRENTS__.RUNTIME.SETTINGS.modules.eeg` is read in EegRecording's
 // constructor. The cache-lifecycle tests below need `_SETTINGS.unloadOnClose` to
@@ -13,6 +14,7 @@ import { eegStudy } from './eegStudy'
 ;(window as any).__EPICURRENTS__ = {
     RUNTIME: {
         SETTINGS: {
+            ...SETTINGS_HANDLERS,
             modules: {
                 eeg: {
                     unloadOnClose: false,

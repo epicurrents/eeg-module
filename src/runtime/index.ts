@@ -60,6 +60,32 @@ const EEG = safeObjectFrom({
                               e instanceof Error ? e : new Error(String(e)))
                 })
             }
+        } else if (property === 'montage-group') {
+            // Show or hide a group of the active montage: `{ name, enabled, laterality? }`, both sides of a pair
+            // without `laterality`.
+            const group = value as { enabled?: unknown, laterality?: unknown, name?: unknown } | null
+            if (
+                !group || typeof group !== 'object' || typeof group.name !== 'string' ||
+                typeof group.enabled !== 'boolean' ||
+                (group.laterality !== undefined && group.laterality !== 's' && group.laterality !== 'd')
+            ) {
+                logInvalidMutation(property, value, SCOPE, 'Value must be { name, enabled, laterality? }.')
+                return
+            }
+            const montage = activeRes.activeMontage
+            montage?.setGroupEnabled(group.name, group.enabled, group.laterality).catch((e: unknown) => {
+                Log.error(`Showing or hiding a montage group failed.`, SCOPE,
+                          e instanceof Error ? e : new Error(String(e)))
+            })
+        } else if (property === 'reset-montage-groups') {
+            if (value !== true) {
+                logInvalidMutation(property, value, SCOPE, 'Value must be true.')
+                return
+            }
+            activeRes.activeMontage?.resetGroups().catch((e: unknown) => {
+                Log.error(`Resetting the montage groups failed.`, SCOPE,
+                          e instanceof Error ? e : new Error(String(e)))
+            })
         } else if (property === 'highpass-filter') {
             if (typeof value !== 'number' || value < 0) {
                 logInvalidMutation(property, value, SCOPE, 'Value must be a positive number.')

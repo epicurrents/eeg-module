@@ -10,40 +10,83 @@
         "chest", "ecgl", "ecgr", "ekg", "emg", "eog", "loc", "res", "roc",
         "ps"
     ],
-    "channels":  [
-        { "name": "fp1-lpl", "label": "Fp1-LPL", "active": "fp1", "reference": ["f3","f7","fp2"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "f3-lpl", "label": "F3-LPL", "active": "f3", "reference": ["fp1","c3","f7","fz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "f7-lpl", "label": "F7-LPL", "active": "f7", "reference": ["fp1","f3","t7"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "t7-lpl", "label": "T7-LPL", "active": "t7", "reference": ["c3","f7","p7"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "c3-lpl", "label": "C3-LPL", "active": "c3", "reference": ["f3","p3","t7","cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "p3-lpl", "label": "P3-LPL", "active": "p3", "reference": ["c3","p7","o1","pz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "p7-lpl", "label": "P7-LPL", "active": "p7", "reference": ["p3","t7","o1"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "o1-lpl", "label": "O1-LPL", "active": "o1", "reference": ["p3","p7","o2"], "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "f9-avg", "label": "F9-AVG", "active": "f9", "reference": ["fp1","f3","c3","p3","f7","t7","p7","o1","fp2","f4","c4","p4","f8","t8","p8","o2","fz","cz","pz"], "averaged": true, "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "t9-avg", "label": "T9-AVG", "active": "t9", "reference": ["fp1","f3","c3","p3","f7","t7","p7","o1","fp2","f4","c4","p4","f8","t8","p8","o2","fz","cz","pz"], "averaged": true, "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "p9-avg", "label": "P9-AVG", "active": "p9", "reference": ["fp1","f3","c3","p3","f7","t7","p7","o1","fp2","f4","c4","p4","f8","t8","p8","o2","fz","cz","pz"], "averaged": true, "modality": "eeg", "laterality": "s", "unit": "uV" },
-        { "name": "fz-lpl", "label": "Fz-LPL", "active": "fz", "reference": ["f3","f4","cz"], "modality": "eeg", "laterality": "z", "unit": "uV" },
-        { "name": "cz-lpl", "label": "Cz-LPL", "active": "cz", "reference": ["c3","c4","fz","pz"], "modality": "eeg", "laterality": "z", "unit": "uV" },
-        { "name": "pz-lpl", "label": "Pz-LPL", "active": "pz", "reference": ["p3","p4","cz"], "modality": "eeg", "laterality": "z", "unit": "uV" },
-        { "name": "fp2-lpl", "label": "Fp2-LPL", "active": "fp2", "reference": ["fp1","f4","f8"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "f4-lpl", "label": "F4-LPL", "active": "f4", "reference": ["fp2","c4","f8","fz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "f8-lpl", "label": "F8-LPL", "active": "f8", "reference": ["fp2","f4","t8"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "t8-lpl", "label": "T8-LPL", "active": "t8", "reference": ["c4","f8","p8"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "c4-lpl", "label": "C4-LPL", "active": "c4", "reference": ["f4","p4","t8","cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "p4-lpl", "label": "P4-LPL", "active": "p4", "reference": ["c4","p8","o2","pz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "p8-lpl", "label": "P8-LPL", "active": "p8", "reference": ["p4","t8","o2"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "o2-lpl", "label": "O2-LPL", "active": "o2", "reference": ["o1","p4","p8"], "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "f10-avg", "label": "F10-AVG", "active": "f10", "reference": ["fp1","f3","c3","p3","f7","t7","p7","o1","fp2","f4","c4","p4","f8","t8","p8","o2","fz","cz","pz"], "averaged": true, "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "t10-avg", "label": "T10-AVG", "active": "t10", "reference": ["fp1","f3","c3","p3","f7","t7","p7","o1","fp2","f4","c4","p4","f8","t8","p8","o2","fz","cz","pz"], "averaged": true, "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "p10-avg", "label": "P10-AVG", "active": "p10", "reference": ["fp1","f3","c3","p3","f7","t7","p7","o1","fp2","f4","c4","p4","f8","t8","p8","o2","fz","cz","pz"], "averaged": true, "modality": "eeg", "laterality": "d", "unit": "uV" },
-        { "name": "res", "label": "RESP", "active": "res", "reference": [], "modality": "res", "unit": "uV" },
-        { "name": "eog", "label": "EOG", "active": "eog", "reference": [], "modality": "eog", "unit": "uV" },
-        { "name": "eog-bp", "label": "EOG", "active": "roc", "reference": ["loc"], "modality": "eog", "unit": "uV" },
-        { "name": "ekg", "label": "EKG", "active": "ekg", "reference": [], "modality": "ekg", "unit": "uV" },
-        { "name": "ekg-bp", "label": "EKG", "active": "ecgr", "reference": ["ecgl"], "modality": "ekg", "unit": "uV" },
-        { "name": "emg", "label": "EMG", "active": "emg", "reference": [], "modality": "emg", "unit": "uV" },
-        { "name": "ps", "label": "Photic", "active": "ps", "reference": [], "polarity": 1, "modality": "act" },
-        { "name": "annotations", "label": "Annotations", "active": "annotations", "reference": [], "modality": "meta" }
+    "groups": [
+        {
+            "name": "hemisphere", "label": "Hemisphere", "laterality": "s",
+            "channels": [
+                { "name": "fp1-lpl", "label": "Fp1-LPL", "active": "fp1", "reference": ["f3", "f7", "fp2"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "f3-lpl", "label": "F3-LPL", "active": "f3", "reference": ["fp1", "c3", "f7", "fz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "f7-lpl", "label": "F7-LPL", "active": "f7", "reference": ["fp1", "f3", "t7"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "t7-lpl", "label": "T7-LPL", "active": "t7", "reference": ["c3", "f7", "p7"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "c3-lpl", "label": "C3-LPL", "active": "c3", "reference": ["f3", "p3", "t7", "cz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "p3-lpl", "label": "P3-LPL", "active": "p3", "reference": ["c3", "p7", "o1", "pz"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "p7-lpl", "label": "P7-LPL", "active": "p7", "reference": ["p3", "t7", "o1"], "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "o1-lpl", "label": "O1-LPL", "active": "o1", "reference": ["p3", "p7", "o2"], "modality": "eeg", "laterality": "s", "unit": "uV" }
+            ]
+        },
+        {
+            "name": "inferior", "label": "Inferior temporal", "laterality": "s",
+            "channels": [
+                { "name": "f9-avg", "label": "F9-AVG", "active": "f9", "reference": ["fp1", "f3", "c3", "p3", "f7", "t7", "p7", "o1", "fp2", "f4", "c4", "p4", "f8", "t8", "p8", "o2", "fz", "cz", "pz"], "averaged": true, "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "t9-avg", "label": "T9-AVG", "active": "t9", "reference": ["fp1", "f3", "c3", "p3", "f7", "t7", "p7", "o1", "fp2", "f4", "c4", "p4", "f8", "t8", "p8", "o2", "fz", "cz", "pz"], "averaged": true, "modality": "eeg", "laterality": "s", "unit": "uV" },
+                { "name": "p9-avg", "label": "P9-AVG", "active": "p9", "reference": ["fp1", "f3", "c3", "p3", "f7", "t7", "p7", "o1", "fp2", "f4", "c4", "p4", "f8", "t8", "p8", "o2", "fz", "cz", "pz"], "averaged": true, "modality": "eeg", "laterality": "s", "unit": "uV" }
+            ]
+        },
+        {
+            "name": "midline", "label": "Midline", "laterality": "z",
+            "channels": [
+                { "name": "fz-lpl", "label": "Fz-LPL", "active": "fz", "reference": ["f3", "f4", "cz"], "modality": "eeg", "laterality": "z", "unit": "uV" },
+                { "name": "cz-lpl", "label": "Cz-LPL", "active": "cz", "reference": ["c3", "c4", "fz", "pz"], "modality": "eeg", "laterality": "z", "unit": "uV" },
+                { "name": "pz-lpl", "label": "Pz-LPL", "active": "pz", "reference": ["p3", "p4", "cz"], "modality": "eeg", "laterality": "z", "unit": "uV" }
+            ]
+        },
+        {
+            "name": "hemisphere", "label": "Hemisphere", "laterality": "d",
+            "channels": [
+                { "name": "fp2-lpl", "label": "Fp2-LPL", "active": "fp2", "reference": ["fp1", "f4", "f8"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "f4-lpl", "label": "F4-LPL", "active": "f4", "reference": ["fp2", "c4", "f8", "fz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "f8-lpl", "label": "F8-LPL", "active": "f8", "reference": ["fp2", "f4", "t8"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "t8-lpl", "label": "T8-LPL", "active": "t8", "reference": ["c4", "f8", "p8"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "c4-lpl", "label": "C4-LPL", "active": "c4", "reference": ["f4", "p4", "t8", "cz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "p4-lpl", "label": "P4-LPL", "active": "p4", "reference": ["c4", "p8", "o2", "pz"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "p8-lpl", "label": "P8-LPL", "active": "p8", "reference": ["p4", "t8", "o2"], "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "o2-lpl", "label": "O2-LPL", "active": "o2", "reference": ["o1", "p4", "p8"], "modality": "eeg", "laterality": "d", "unit": "uV" }
+            ]
+        },
+        {
+            "name": "inferior", "label": "Inferior temporal", "laterality": "d",
+            "channels": [
+                { "name": "f10-avg", "label": "F10-AVG", "active": "f10", "reference": ["fp1", "f3", "c3", "p3", "f7", "t7", "p7", "o1", "fp2", "f4", "c4", "p4", "f8", "t8", "p8", "o2", "fz", "cz", "pz"], "averaged": true, "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "t10-avg", "label": "T10-AVG", "active": "t10", "reference": ["fp1", "f3", "c3", "p3", "f7", "t7", "p7", "o1", "fp2", "f4", "c4", "p4", "f8", "t8", "p8", "o2", "fz", "cz", "pz"], "averaged": true, "modality": "eeg", "laterality": "d", "unit": "uV" },
+                { "name": "p10-avg", "label": "P10-AVG", "active": "p10", "reference": ["fp1", "f3", "c3", "p3", "f7", "t7", "p7", "o1", "fp2", "f4", "c4", "p4", "f8", "t8", "p8", "o2", "fz", "cz", "pz"], "averaged": true, "modality": "eeg", "laterality": "d", "unit": "uV" }
+            ]
+        },
+        {
+            "name": "polygraphic", "label": "Polygraphic", "laterality": "",
+            "channels": [
+                { "name": "res", "label": "RESP", "active": "res", "reference": [], "modality": "res", "unit": "uV" },
+                { "name": "eog", "label": "EOG", "active": "eog", "reference": [], "modality": "eog", "unit": "uV" },
+                { "name": "eog-bp", "label": "EOG", "active": "roc", "reference": ["loc"], "modality": "eog", "unit": "uV" },
+                { "name": "ekg", "label": "EKG", "active": "ekg", "reference": [], "modality": "ekg", "unit": "uV" },
+                { "name": "ekg-bp", "label": "EKG", "active": "ecgr", "reference": ["ecgl"], "modality": "ekg", "unit": "uV" },
+                { "name": "emg", "label": "EMG", "active": "emg", "reference": [], "modality": "emg", "unit": "uV" },
+                { "name": "ps", "label": "Photic", "active": "ps", "reference": [], "polarity": 1, "modality": "act" }
+            ]
+        },
+        {
+            "name": "annotations", "label": "Annotations", "laterality": "",
+            "channels": [
+                { "name": "annotations", "label": "Annotations", "active": "annotations", "reference": [], "modality": "meta" }
+            ]
+        }
+    ],
+    "layout": [
+        { "name":  "hemisphere", "primary":  true },
+        { "name":  "inferior", "primary":  true },
+        "midline",
+        { "name":  "hemisphere", "secondary":  true },
+        { "name":  "inferior", "secondary":  true },
+        "polygraphic"
     ],
     "reference": {
         "common": false,
@@ -51,6 +94,5 @@
         "label": "LPL",
         "type": "computed unique",
         "unit": "uV"
-    },
-    "layout": [ 8, 3, 3, 8, 3, 7 ]
+    }
 }

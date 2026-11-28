@@ -18,6 +18,8 @@
     "typeRoots": ["../../node_modules/@types", "./node_modules/@types"],
     "paths": {
       "#*": ["src/*"],
+      /* vitest.config.ts resolves this to core's source; its types are those of the built package. */
+      "#core-source/*": ["../../node_modules/@epicurrents/core/dist/*"],
       "#root/*": ["./*"]
     }
   },

@@ -9,6 +9,7 @@ import { GenericBiosignalMontage } from '@epicurrents/core'
 import { mapMontageChannels } from '@epicurrents/core/util'
 import type {
     BiosignalMontage,
+    BiosignalMontageGroupedTemplate,
     BiosignalMontageTemplate,
     BiosignalSetup,
     ConfigBiosignalMontage,
@@ -26,7 +27,7 @@ export default class EegMontage extends GenericBiosignalMontage implements Biosi
         name: string,
         recording: EegResource,
         setup: BiosignalSetup,
-        template?: BiosignalMontageTemplate,
+        template?: BiosignalMontageTemplate | BiosignalMontageGroupedTemplate,
         manager?: MemoryManager,
         config?: ConfigBiosignalMontage,
     ) {

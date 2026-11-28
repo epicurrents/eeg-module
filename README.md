@@ -39,6 +39,8 @@ A recording is built, loaded, then activated — and the three steps are not int
 
 A setup names which raw signal is which electrode. A montage derives display channels from a setup — as recorded, average reference, longitudinal bipolar, transverse. A cascade montage slices one source channel across several rows instead.
 
+The bundled montages are written as named groups of derivations, a left and a right group sharing a name being a homologous pair, so the reader's `eeg.montageSideOrder` setting decides whether the left or the right side is shown first and the groups can be shown and hidden while reading. A template may also name a `base` template of the same setup and select groups of it, so a recording with many channels lists them once. A flat template with a `channels` list and a numeric `layout` is also accepted.
+
 Two ordering rules on `EegRecording` are load-bearing. A montage's worker-side cache is commissioned **before** the montage is published on the `montages` property, because that property change dispatches synchronously and a listener may request signals from inside it; a montage published ahead of its commission answers such a request with no cache and fails. And `isActive` flips synchronously before the teardown it starts, so no observer can see a deactivating recording as active — a resource lookup landing in that window binds to a recording whose buffer is about to go away.
 
 A montage added before the buffer exists is published unwired, and the activation path commissions it once there is something to commission it against.

@@ -12,9 +12,10 @@ import type { BiosignalChannel } from '@epicurrents/core/types'
 import EegRecording from '../src/EegRecording'
 import { eegStudy } from './eegStudy'
 import EegMontage from '../src/components/EegMontage'
+import { SETTINGS_HANDLERS } from './mocks/settings'
 
 ;(window as unknown as { __EPICURRENTS__: unknown }).__EPICURRENTS__ = {
-    RUNTIME: { SETTINGS: { modules: { eeg: {} }, app: {} } },
+    RUNTIME: { SETTINGS: { ...SETTINGS_HANDLERS, modules: { eeg: {} }, app: {} } },
 }
 
 const CHANNELS = [
@@ -133,5 +134,83 @@ describe('publishing montages', () => {
         const { rec, publish } = makeRecording()
         expect(await rec.addMontage('nowhere:rec', 'As recorded', 'nowhere')).toBeNull()
         expect(publish).not.toHaveBeenCalledWith('montages', expect.anything())
+    })
+})
+
+describe('grouped montage templates', () => {
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    const chan = (name: string, laterality: string) => ({
+        active: name, label: name, laterality, modality: 'eeg', name, reference: [], unit: 'uV',
+    })
+    const BASE = {
+        description: '', electrodes: [], label: 'Base', name: 'base',
+        reference: { common: false, description: '', label: '', type: '', unit: 'uV' },
+        groups: [
+            { channels: [chan('c3', 's')], laterality: 's', name: 'central' },
+            { channels: [chan('c4', 'd')], laterality: 'd', name: 'central' },
+            { channels: [chan('cz', 'z')], laterality: 'z', name: 'midline' },
+        ],
+    }
+    const derived = (base: string) => ({
+        base, description: '', electrodes: [], label: 'Derived', layout: ['midline'], name: 'derived',
+        reference: BASE.reference,
+    })
+    /** Names of the groups of the template the recording gave the montage. */
+    const groupNames = (montage: unknown) => {
+        const template = (montage as { _template: { base?: string, groups: { name: string }[] } })._template
+        return template.groups.map(g => g.name)
+    }
+
+    test('resolves a template naming a base against a montage added before it', async () => {
+        vi.spyOn(EegMontage.prototype, 'mapChannels').mockImplementation(() => [])
+        const { rec } = makeRecording()
+        expect(groupNames(await rec.addMontage(`${SETUP}:base`, 'Base', SETUP, BASE as never)))
+            .toEqual(['central', 'central', 'midline'])
+        const montage = await rec.addMontage(`${SETUP}:derived`, 'Derived', SETUP, derived('base') as never)
+        expect(groupNames(montage)).toEqual(['midline'])
+        expect((montage as unknown as { _template: { base: string } })._template.base).toBe('base')
+    })
+
+    test('resolves a base among the default montages of the setup', async () => {
+        vi.spyOn(EegMontage.prototype, 'mapChannels').mockImplementation(() => [])
+        const { rec } = makeRecording()
+        const montage = await rec.addMontage(`${SETUP}:derived`, 'Derived', SETUP, {
+            ...derived('lon'), layout: ['midline'],
+        } as never)
+        expect(groupNames(montage)).toEqual(['midline', 'annotations'])
+    })
+
+    test('makes no montage of a template whose base cannot be found', async () => {
+        vi.spyOn(EegMontage.prototype, 'mapChannels').mockImplementation(() => [])
+        const { rec, publish } = makeRecording()
+        expect(await rec.addMontage(`${SETUP}:derived`, 'Derived', SETUP, derived('missing') as never)).toBeNull()
+        expect(publish).not.toHaveBeenCalledWith('montages', expect.anything())
+    })
+
+    test('builds a montage in the side order of the settings', async () => {
+        vi.spyOn(EegMontage.prototype, 'mapChannels').mockImplementation(() => [])
+        const { rec, internals } = makeRecording()
+        ;(internals._SETTINGS as Record<string, unknown>).montageSideOrder = 'right'
+        const montage = await rec.addMontage(`${SETUP}:base`, 'Base', SETUP, BASE as never)
+        expect(montage?.sideOrder).toBe('right')
+    })
+
+    test('gives every montage the side order when the setting changes', async () => {
+        vi.spyOn(EegMontage.prototype, 'mapChannels').mockImplementation(() => [])
+        const reorder = vi.spyOn(EegMontage.prototype, 'setSideOrder').mockResolvedValue(true)
+        const { rec, internals } = makeRecording()
+        await rec.addMontage(`${SETUP}:base`, 'Base', SETUP, BASE as never)
+        await rec.addMontage(`${SETUP}:rec`, 'As recorded', SETUP)
+        ;(internals._SETTINGS as Record<string, unknown>).montageSideOrder = 'right'
+        ;(rec as unknown as { _applyMontageSideOrder: () => void })._applyMontageSideOrder()
+        expect(reorder).toHaveBeenCalledTimes(2)
+        expect(reorder).toHaveBeenCalledWith('right')
+        reorder.mockClear()
+        ;(internals._SETTINGS as Record<string, unknown>).montageSideOrder = 'up'
+        ;(rec as unknown as { _applyMontageSideOrder: () => void })._applyMontageSideOrder()
+        expect(reorder).not.toHaveBeenCalled()
     })
 })

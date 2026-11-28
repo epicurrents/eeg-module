@@ -11,6 +11,7 @@ import { GenericBiosignalResource } from '@epicurrents/core'
 import EegRecording from '../src/EegRecording'
 import EegService from '../src/service/EegService'
 import { eegStudy } from './eegStudy'
+import { SETTINGS_HANDLERS } from './mocks/settings'
 
 const MB = 1024*1024
 
@@ -20,6 +21,7 @@ const setRuntime = (maxLoadCacheMiB: number | null, dataBlockDuration = 3600) =>
         : {
             RUNTIME: {
                 SETTINGS: {
+                    ...SETTINGS_HANDLERS,
                     modules: { eeg: { events: { ignorePatterns: [], convertPatterns: [] }, skipDefaultSetups: true } },
                     app: { maxLoadCacheSize: maxLoadCacheMiB*MB, dataBlockDuration },
                 },

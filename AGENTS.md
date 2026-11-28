@@ -137,6 +137,16 @@ EegRecording
 
 `addMontage(name, label, setup, template)` → `new EegMontage(name, recording, setup, template, manager)` → `montage.mapChannels()` → `mapMontageChannels(setup, config)` (core utility) → populates `EegMontageChannel[]` with `active`/`reference` indices. Then `montage.setupServiceWithInputMutex(mutexProps)` or `setupServiceWithCache(cache)` wires the montage's `MontageService` to the raw signal source.
 
+### Grouped templates, bases and the side order
+
+The bundled templates under [src/config/defaults/](src/config/defaults/) and [src/config/extra/](src/config/extra/) are grouped templates (core's `BiosignalMontageGroupedTemplate`); the format and the expansion live in core's `util/montage`. Three things here belong to the recording:
+
+- **Base resolution.** `_prepareMontage` resolves a template naming a `base` before it constructs the montage, through `_findMontageTemplate`: first the templates of the same setup the recording has been given (`_montageTemplates`, filled by every `_prepareMontage` and by `_registerMontageTemplate`), then the setup's `DEFAULT_MONTAGES` and `EXTRA_MONTAGES`. A base therefore has to be added or registered before the montages that name it. `_registerMontageTemplate` is how a subclass offers a base that is not itself a montage.
+- **The side order.** `eeg.montageSideOrder` (`left` or `right`, user-definable) is passed to every montage the recording constructs, and a settings handler registered in the constructor (removed in `destroy`) gives each existing montage the new value with `setSideOrder`. sEEG, MEG and PSG recordings read the `eeg` namespace, so the one setting covers them.
+- **The runtime properties** `montage-group` and `reset-montage-groups` reach `setGroupEnabled` and `resetGroups` on the active montage.
+
+[tests/montageTemplates.test.ts](tests/montageTemplates.test.ts) expands every bundled template left-first and compares it with the flat template kept under [tests/fixtures/flat-montages/](tests/fixtures/flat-montages/), so a template edit that changes the left-first reading of a montage fails there. It imports core's real expansion through the `#core-source/` test alias, which the core mock also re-exports, rather than a stub that would agree with anything.
+
 ### EegService (thin wrapper)
 
 `EegService` is mostly a pass-through to `GenericBiosignalService`. Its only real addition is `setupWorker(header, study, options, formatHeader)`, which commissions `'setup-worker'` carrying:

@@ -57,6 +57,41 @@ describe('active montage', () => {
     })
 })
 
+describe('montage groups', () => {
+    const withMontage = () => {
+        const montage = {
+            resetGroups: vi.fn().mockResolvedValue(true),
+            setGroupEnabled: vi.fn().mockResolvedValue(true),
+        }
+        return { montage, resource: { ...resourceStub(), activeMontage: montage } }
+    }
+
+    test('a group of the active montage is shown or hidden, one side or both', () => {
+        const { montage, resource } = withMontage()
+        set('montage-group', { enabled: false, name: 'temporal', laterality: 'd' }, resource as never)
+        expect(montage.setGroupEnabled).toHaveBeenCalledWith('temporal', false, 'd')
+        set('montage-group', { enabled: true, name: 'midline' }, resource as never)
+        expect(montage.setGroupEnabled).toHaveBeenCalledWith('midline', true, undefined)
+    })
+
+    test('a group without a name, a state or a valid side is refused', () => {
+        const { montage, resource } = withMontage()
+        for (const value of [null, 'temporal', { enabled: false }, { name: 'temporal' },
+                             { enabled: 'no', name: 'temporal' }, { enabled: true, laterality: 'z', name: 'm' }]) {
+            set('montage-group', value, resource as never)
+        }
+        expect(montage.setGroupEnabled).not.toHaveBeenCalled()
+    })
+
+    test('the groups of the active montage are reset with true and nothing else', () => {
+        const { montage, resource } = withMontage()
+        set('reset-montage-groups', 1, resource as never)
+        expect(montage.resetGroups).not.toHaveBeenCalled()
+        set('reset-montage-groups', true, resource as never)
+        expect(montage.resetGroups).toHaveBeenCalledTimes(1)
+    })
+})
+
 describe('filters', () => {
     test('a non-negative frequency is applied, and zero means off', () => {
         expect(set('highpass-filter', 0.5).setHighpassFilter).toHaveBeenCalledWith(0.5)

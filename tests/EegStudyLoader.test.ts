@@ -10,12 +10,15 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import type { StudyContext } from '@epicurrents/core/types'
 import EegStudyLoader from '../src/loader/EegStudyLoader'
+import { SETTINGS_HANDLERS } from './mocks/settings'
 
 const MB = 1024*1024
 
 const setRuntime = (maxLoadCacheMiB: number) => {
     ;(window as unknown as { __EPICURRENTS__: unknown }).__EPICURRENTS__ = {
-        RUNTIME: { SETTINGS: { modules: { eeg: {} }, app: { maxLoadCacheSize: maxLoadCacheMiB*MB } } },
+        RUNTIME: {
+            SETTINGS: { ...SETTINGS_HANDLERS, modules: { eeg: {} }, app: { maxLoadCacheSize: maxLoadCacheMiB*MB } },
+        },
     }
 }
 

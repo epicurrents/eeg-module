@@ -10,6 +10,7 @@ import type {
     BiosignalChannel,
     BiosignalHeaderSignal,
     BiosignalMontage,
+    BiosignalMontageGroupedTemplate,
     BiosignalMontageTemplate,
     BiosignalResource,
     BiosignalSetup,
@@ -93,7 +94,7 @@ export interface EegResource extends BiosignalResource {
      * @param name - Unique name for the montage.
      * @param label - Human-readable label for the montage (displayed in UI).
      * @param setup - Electrode setup to use.
-     * @param template - Channel template for the montage.
+     * @param template - Channel template for the montage; a grouped template naming a base is resolved against the templates of the same setup, so its base is added first.
      * @param config - Additional configuration for the montage.
      * @returns Promise that resolves with the created montage or null of an error occurred.
      */
@@ -101,7 +102,7 @@ export interface EegResource extends BiosignalResource {
         name: string,
         label: string,
         setup: BiosignalSetup | string,
-        template?: BiosignalMontageTemplate,
+        template?: BiosignalMontageTemplate | BiosignalMontageGroupedTemplate,
         config?: ConfigMapChannels
     ): Promise<BiosignalMontage|null>
     /**
