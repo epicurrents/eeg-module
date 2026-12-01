@@ -161,6 +161,21 @@ export default class EegSurfaceFieldMap implements EegSurfaceFieldMapInterface {
         return { indices: best.indices, map }
     }
 
+    /**
+     * Symmetric limit for the colour scale, i.e. the largest absolute field value in a frame.
+     * @param field - Per-vertex values from `interpolate`.
+     */
+    static limitOf (field: ArrayLike<number>) {
+        let lim = 0
+        for (let i = 0; i < field.length; i++) {
+            const a = Math.abs(field[i])
+            if (a > lim) {
+                lim = a
+            }
+        }
+        return lim
+    }
+
     /** Lazily projected electrode positions; see `electrodeAnchors`. */
     protected _anchors: Float32Array | null = null
     protected _ao: Float32Array
@@ -170,8 +185,8 @@ export default class EegSurfaceFieldMap implements EegSurfaceFieldMapInterface {
     protected _mapping: Float32Array
     protected _montage: string
     protected _nChannels: number
-    protected _nVertices: number
     protected _normals: Float32Array
+    protected _nVertices: number
     protected _origin: Point3D
     /** Scratch buffer reused by `colors` and `isolines`. */
     protected _scratch: Float32Array
@@ -254,13 +269,16 @@ export default class EegSurfaceFieldMap implements EegSurfaceFieldMapInterface {
     get nChannels () {
         return this._nChannels
     }
-    get nVertices () {
-        return this._nVertices
-    }
+
     /** Flat xyz vertex normals. */
     get normals () {
         return this._normals
     }
+
+    get nVertices () {
+        return this._nVertices
+    }
+
     /** Sphere origin this map was baked around; hand the same one to an `EegTopogram` of the same montage. */
     get origin () {
         return this._origin
@@ -307,21 +325,6 @@ export default class EegSurfaceFieldMap implements EegSurfaceFieldMapInterface {
             out[e*3 + 2] = oz + dz*reach
         }
         return out
-    }
-
-    /**
-     * Symmetric limit for the colour scale, i.e. the largest absolute field value in a frame.
-     * @param field - Per-vertex values from `interpolate`.
-     */
-    static limitOf (field: ArrayLike<number>) {
-        let lim = 0
-        for (let i = 0; i < field.length; i++) {
-            const a = Math.abs(field[i])
-            if (a > lim) {
-                lim = a
-            }
-        }
-        return lim
     }
 
     /**

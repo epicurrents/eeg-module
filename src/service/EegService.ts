@@ -24,16 +24,6 @@ const SCOPE = 'EegService'
 export default class EegService extends GenericBiosignalService implements BiosignalDataService {
     protected _signalBufferStart = INDEX_NOT_ASSIGNED
 
-    get signalBufferStart () {
-        return this._signalBufferStart
-    }
-    set signalBufferStart (value: number) {
-        this._signalBufferStart = value
-    }
-    get worker () {
-        return this._worker
-    }
-
     constructor (recording: BiosignalResource, worker: Worker, manager?: MemoryManager) {
         super(recording, worker, manager)
         // The listener slot is synchronous while the handler is not, so the rejection has to be
@@ -43,6 +33,16 @@ export default class EegService extends GenericBiosignalService implements Biosi
                 Log.error(`Handling a worker message failed.`, SCOPE, e instanceof Error ? e : new Error(String(e)))
             })
         })
+    }
+
+    get signalBufferStart () {
+        return this._signalBufferStart
+    }
+    set signalBufferStart (value: number) {
+        this._signalBufferStart = value
+    }
+    get worker () {
+        return this._worker
     }
 
     async handleMessage (message: WorkerResponse) {

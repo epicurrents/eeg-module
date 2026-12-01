@@ -321,15 +321,15 @@ export default class EegTopogram implements EegTopogramInterface {
         return lim
     }
 
+    /** Axes of the projection about `_origin`; see `projectionBasis`. */
+    protected _basis: ProjectionBasis
+    /** Radius the grid's inscribed disc reaches, in head radii. */
+    protected _extent: number
     /** True for grid pixels inside the field's disc, of radius `extent`. */
     protected _mask: Uint8Array
     protected _nChannels: number
     /** Row-major `nPixels` x `nChannels` interpolation operator. */
     protected _operator: Float32Array
-    /** Axes of the projection about `_origin`; see `projectionBasis`. */
-    protected _basis: ProjectionBasis
-    /** Radius the grid's inscribed disc reaches, in head radii. */
-    protected _extent: number
     /** Center of the fitted head sphere, i.e. the centre of the projection. */
     protected _origin: Point3D
     /** Electrode positions in head coordinates, in the order values are supplied. */
