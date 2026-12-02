@@ -10,6 +10,7 @@ export function mapMontageChannels(setup: any, config: any) {
     // return empty mapping if no runtime settings
     return []
 }
+export function markChannelVariants(channels: any[]) { return channels }
 export function objectToReadOnly(obj: any) { return obj }
 
 /**

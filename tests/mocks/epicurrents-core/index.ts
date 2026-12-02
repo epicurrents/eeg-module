@@ -807,6 +807,7 @@ export class GenericBiosignalTrend {
 export const MB_BYTES = 1024*1024
 export const INDEX_NOT_ASSIGNED = -1
 export function calculateSignalOffsets() { return null }
+export function markChannelVariants(channels: any[]) { return channels }
 export function secondsToTimeString(s: number) { return [s] }
 export function timePartsToShortString(parts: any) { return 'short' }
 

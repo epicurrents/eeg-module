@@ -16,6 +16,7 @@ import {
     calculateSignalOffsets,
     INDEX_NOT_ASSIGNED,
     isGroupedTemplate,
+    markChannelVariants,
     MB_BYTES,
     resolveMontageTemplate,
     resolveTrendEpochLength,
@@ -938,8 +939,9 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
         // Per-channel modality list lets the trend worker restrict Common Average Reference
         // to EEG channels only. Without this, a single non-EEG channel (EKG, photic, status)
         // with rail-scale voltages dominates the mean and turns every derived signal into
-        // essentially −CAR, collapsing the spectral asymmetry that ratio and pdBSI rely on.
-        const signalModalities = this._channels.map(c => c.modality)
+        // essentially −CAR, collapsing the spectral asymmetry that ratio and pdBSI rely on. A kept variant carries its
+        // channel's modality and is left out by name, or the channel would count twice in the mean.
+        const signalModalities = this._channels.map(c => c.variantOf ? 'variant' : c.modality)
         const result = await service.setupWorker(
             cache,
             this.dataDuration,
@@ -1263,10 +1265,11 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
     protected _readSource (source: StudyContext) {
         const meta = source.meta as {
             channels: BiosignalChannel[]
+            channelVariants?: Record<string, string>
             formatHeader?: SafeObject
             header: GenericBiosignalHeader
         }
-        const channels = meta.channels
+        const channels = markChannelVariants(meta.channels, meta.channelVariants)
         this._headers = meta.header
         if (!this._formatHeader && meta.formatHeader) {
             this._formatHeader = meta.formatHeader
