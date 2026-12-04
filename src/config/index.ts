@@ -104,7 +104,6 @@ const EegSettings: EegModuleSettings = {
             epochScaling: freshScaling(TREND_EPOCH_SCALING),
             epochStep: 0,      // No overlap: each epoch starts where the previous one ended.
             maxFreqHz:   30,   // keep 0–30 Hz (covers delta through gamma for EEG)
-            mode: 'proportion',  // proportion is faster to draw and a better default
             averageReference: false,
         },
         ratio: {
