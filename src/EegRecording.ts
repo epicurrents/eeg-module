@@ -21,6 +21,7 @@ import {
     resolveMontageTemplate,
     resolveTrendEpochLength,
     trendCoveredEnd,
+    trendCoveredStart,
     validateMontageTemplate,
 } from '@epicurrents/core/util'
 import type {
@@ -180,10 +181,10 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
     /** Tracks whether signal caching has completed at least once for this recording. */
     protected _signalCachingComplete = false
     /**
-     * End, in seconds, of the range each trend's latest computation was asked to cover, by trend name. A computation
-     * that ends short of it stopped at signal not yet readable.
+     * The range each trend's latest computation was asked to cover, by trend name. A computation that leaves part of
+     * it uncomputed stopped at signal not yet readable.
      */
-    protected _trendRequestedEnd = new Map<string, number>()
+    protected _trendRequested = new Map<string, number[]>()
     /** Trends waiting to retry a computation that stopped short, by name. */
     protected _trendRetries = new Map<string, ReturnType<typeof setTimeout>>()
     /**
@@ -534,13 +535,12 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
             if (this._interruptions.size > 0) {
                 this._trendService.setInterruptions(this._interruptions)
             }
-            const cachedEnd = this._signalCacheStatus[1]
             if (this._trends.size === 0) {
                 // First epoch available — try to build trend objects now.
                 this._scheduleTrendSetup()
             } else {
                 // Trends already exist — extend to cover newly cached signal.
-                this._extendTrendsToCache(cachedEnd)
+                this._extendTrendsToCache()
             }
         }, this.id)
         this.addEventListener(BiosignalResourceEvents.SIGNAL_CACHING_COMPLETE, () => {
@@ -551,7 +551,7 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
                 }
                 // Final pass to catch any epochs between the last cache update
                 // and the true recording end.
-                this._extendTrendsToCache(this._signalCacheStatus[1])
+                this._extendTrendsToCache()
             }
             // Schedule setup for the case where trends were not yet built
             // (e.g. autoCompute=false and the user toggled the strip on late).
@@ -610,7 +610,7 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
                 Log.debug(`No aEEG candidate resolved for '${entry.label}'.`, SCOPE)
                 continue
             }
-            this._setupTrend(trend, cachedEnd)
+            this._setupTrend(trend)
         }
     }
 
@@ -666,7 +666,7 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
             Log.debug(`pdBSI trend: no configured pair resolves against the recording setup.`, SCOPE)
             return
         }
-        this._setupTrend(trend, cachedEnd)
+        this._setupTrend(trend)
     }
 
     /**
@@ -726,7 +726,7 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
                 Log.debug(`No ratio candidate resolved for '${entry.label}'.`, SCOPE)
                 continue
             }
-            this._setupTrend(trend, cachedEnd)
+            this._setupTrend(trend)
         }
     }
 
@@ -785,7 +785,7 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
                 Log.debug(`No spectrogram candidate resolved for '${entry.label}'.`, SCOPE)
                 continue
             }
-            this._setupTrend(trend, cachedEnd)
+            this._setupTrend(trend)
         }
     }
 
@@ -845,29 +845,44 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
     }
 
     /**
-     * Extend all registered trends to cover newly cached signal up to `cachedEndSec`.
-     * Computes whole epochs within the cached signal, and the final partial ones once the cache reaches the end of
-     * the recording; skips trends that are already up to date.
+     * Compute the next part of `trend` the cached signal allows: the first range within the cached signal that the
+     * trend has not computed. A range the cache skipped earlier, the view having jumped past it, is filled in once the
+     * cache holds it. The range holds whole epochs only, and the final partial ones once the cache reaches the end of
+     * the recording. Does nothing while the trend is computing or when nothing is left within the cache.
+     * @param trend - The trend to extend.
      */
-    protected _extendTrendsToCache (cachedEndSec: number) {
-        if (!this._trends.size) {
+    protected _extendTrend (trend: BiosignalTrend) {
+        const computing = (trend as unknown as { _computing?: boolean })._computing
+        if (computing) {
             return
         }
+        const [cachedStart, cachedEnd] = this._signalCacheStatus
+        const computable = [
+            trendCoveredStart(cachedStart, trend.epochLength, trend.epochStep),
+            this._trendComputeEnd(trend, cachedEnd),
+        ]
+        const target = computable[1] > computable[0] ? trend.uncomputedWithin(computable) : null
+        const next = target ? `[${target[0]}, ${target[1]}]s` : 'nothing'
+        Log.debug(
+            `[trend] _extendTrend '${trend.name}' cached=[${cachedStart}, ${cachedEnd}]s ` +
+            `computable=[${computable[0]}, ${computable[1]}]s → ${next}`,
+            SCOPE
+        )
+        if (!target) {
+            return
+        }
+        this._trendRequested.set(trend.name, target)
+        trend.computeTrend(target).catch((error: unknown) => {
+            Log.warn(`Computing trend '${trend.name}' failed: ${asError(error).message}`, SCOPE)
+        })
+    }
+
+    /**
+     * Extend every registered trend over the cached signal; see {@link _extendTrend}.
+     */
+    protected _extendTrendsToCache () {
         for (const trend of this._trends.values()) {
-            const alignedEnd = this._trendComputeEnd(trend, cachedEndSec)
-            const computing = (trend as unknown as { _computing?: boolean })._computing
-            Log.debug(
-                `[trend] _extendTrendsToCache '${trend.name}' computing=${computing} ` +
-                `upTo=${trend.computedUpToSec}s → alignedEnd=${alignedEnd}s`,
-                SCOPE
-            )
-            if (alignedEnd <= trend.computedUpToSec || computing) {
-                continue
-            }
-            this._trendRequestedEnd.set(trend.name, alignedEnd)
-            trend.computeTrend([trend.computedUpToSec, alignedEnd]).catch((error: unknown) => {
-                Log.warn(`Extend of trend '${trend.name}' failed: ${asError(error).message}`, SCOPE)
-            })
+            this._extendTrend(trend)
         }
     }
 
@@ -1384,7 +1399,7 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
         this._trendRetries.set(trend.name, setTimeout(() => {
             this._trendRetries.delete(trend.name)
             if (this.getTrend(trend.name) === trend) {
-                this._extendTrendsToCache(this._signalCacheStatus[1])
+                this._extendTrend(trend)
             }
         }, TREND_RETRY_DELAY_MS))
     }
@@ -1599,11 +1614,10 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
     }
 
     /**
-     * Register a trend on this recording and kick off an initial computation up to
-     * `initialCachedEnd` seconds. After that, `_extendTrendsToCache` drives subsequent
-     * updates as more signal arrives.
+     * Register a trend on this recording and compute what the cached signal allows. After that,
+     * {@link _extendTrendsToCache} drives subsequent updates as more signal arrives.
      */
-    protected _setupTrend (trend: EegTrend, initialCachedEnd: number) {
+    protected _setupTrend (trend: EegTrend) {
         // Remove any stale trend with the same name before re-adding.
         if (this.getTrend(trend.name)) {
             this.removeTrend(trend.name)
@@ -1612,34 +1626,28 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
             return
         }
         // When a computation finishes, check whether more signal has arrived since it started, and if so queue the
-        // next chunk. One that stopped short of its range met signal the reader had not finished writing, and asking
+        // next range. One that stopped short of its range met signal the reader had not finished writing, and asking
         // again at once would meet the same write, so it retries after a pause.
         trend.addEventListener('trend-complete', () => {
-            const requested = this._trendRequestedEnd.get(trend.name) ?? 0
+            const requested = this._trendRequested.get(trend.name)
+            const left = requested ? trend.uncomputedWithin(requested) : null
             Log.debug(
-                `[trend] '${trend.name}' complete up to ${trend.computedUpToSec}s of ${requested}s ` +
-                `→ extend to ${this._signalCacheStatus[1]}s`,
+                `[trend] '${trend.name}' complete; ` +
+                (left ? `[${left[0]}, ${left[1]}]s of the requested range is left` : 'the requested range is done'),
                 SCOPE
             )
-            if (trend.computedUpToSec < requested) {
+            if (left) {
                 this._retryTrendLater(trend)
                 return
             }
-            this._extendTrendsToCache(this._signalCacheStatus[1])
+            this._extendTrend(trend)
         }, this.id)
-        const epochLength = trend.epochLength
-        const alignedEnd = this._trendComputeEnd(trend, initialCachedEnd)
         Log.debug(
-            `[trend] _setupTrend '${trend.name}' epochLen=${epochLength}s step=${trend.epochStep}s ` +
-            `initialCached=${initialCachedEnd}s alignedEnd=${alignedEnd}s`,
+            `[trend] _setupTrend '${trend.name}' epochLen=${trend.epochLength}s step=${trend.epochStep}s ` +
+            `cached=[${this._signalCacheStatus[0]}, ${this._signalCacheStatus[1]}]s`,
             SCOPE
         )
-        if (alignedEnd > 0) {
-            this._trendRequestedEnd.set(trend.name, alignedEnd)
-            trend.computeTrend([0, alignedEnd]).catch((error: unknown) => {
-                Log.warn(`Initial compute of trend '${trend.name}' failed: ${asError(error).message}`, SCOPE)
-            })
-        }
+        this._extendTrend(trend)
     }
 
     /**

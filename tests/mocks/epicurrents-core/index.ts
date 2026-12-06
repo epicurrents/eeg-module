@@ -756,6 +756,7 @@ export class GenericBiosignalTrend {
     protected _numeratorBand: [number, number] | undefined = undefined
     protected _samplingRate = 0
     protected _service: any = null
+    computedRanges: number[][] = []
     computedUpToSec = 0
     signal: any[] = []
 
@@ -801,6 +802,26 @@ export class GenericBiosignalTrend {
     addEventListener (_ev: any, _cb: any, _id?: any) {}
     cancelTrendComputation () {}
     async computeTrend (..._args: any[]) { return Promise.resolve() }
+    uncomputedWithin (range: number[]) { return uncomputedWithin(this.computedRanges, range) }
+}
+
+/** Core's `GenericBiosignalTrend.uncomputedWithin`, over a list of computed ranges. */
+export function uncomputedWithin (computedRanges: number[][], range: number[]) {
+    let start = range[0]
+    for (const computed of computedRanges) {
+        if (computed[1] <= start) {
+            continue
+        }
+        if (computed[0] > start) {
+            break
+        }
+        start = computed[1]
+    }
+    if (!(start < range[1])) {
+        return null
+    }
+    const next = computedRanges.find(computed => computed[0] > start)
+    return [start, next ? Math.min(next[0], range[1]) : range[1]]
 }
 
 // util stubs

@@ -43,6 +43,14 @@ export function trendCoveredEnd (cachedEnd: number, epochLength: number, step: n
     return cachedEnd >= epochLength ? Math.floor((cachedEnd - epochLength) / step + 1e-9) * step + epochLength : 0
 }
 
+export function trendCoveredStart (cachedStart: number, epochLength: number, step: number) {
+    if (!(cachedStart > 0) || !(step > 0)) {
+        return 0
+    }
+    const first = Math.ceil(cachedStart / step - 1e-9)
+    return first > 0 ? (first - 1) * step + epochLength : 0
+}
+
 
 /**
  * The grouped-template helpers are core's own, since the montage templates this package ships are only meaningful as

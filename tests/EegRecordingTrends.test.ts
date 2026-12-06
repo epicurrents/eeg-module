@@ -14,6 +14,7 @@ import EegRecording from '../src/EegRecording'
 import { eegStudy } from './eegStudy'
 import EegSpectrogramTrend from '../src/components/EegSpectrogramTrend'
 import { SETTINGS_HANDLERS } from './mocks/settings'
+import { uncomputedWithin } from './mocks/epicurrents-core'
 
 ;(window as unknown as { __EPICURRENTS__: unknown }).__EPICURRENTS__ = {
     RUNTIME: { SETTINGS: { ...SETTINGS_HANDLERS, modules: { eeg: {} }, app: {} } },
@@ -45,9 +46,9 @@ type Internals = {
     _buildPdBsiTrends: () => void
     _buildRatioTrends: () => void
     _buildSpectrogramTrends: () => void
-    _extendTrendsToCache: (end: number) => void
+    _extendTrendsToCache: () => void
     _scheduleTrendSetup: () => void
-    _setupTrend: (trend: unknown, initialCachedEnd: number) => void
+    _setupTrend: (trend: unknown) => void
     _trendDerivations: (own?: unknown[]) => unknown[]
 }
 
@@ -299,26 +300,32 @@ describe('_setupTrend and _extendTrendsToCache', () => {
         made.rec.totalDuration = totalDuration
         return made
     }
-    const trendStub = (name: string, epochLength: number, computedUpToSec = 0, epochStep = epochLength) => ({
-        name, epochLength, epochStep, computedUpToSec,
-        addEventListener: vi.fn(),
-        cancelTrendComputation: vi.fn(),
-        computeTrend: vi.fn().mockResolvedValue(undefined),
-        derivation: { type: 'amplitude' },
-    })
+    const trendStub = (name: string, epochLength: number, computedRanges: number[][] = [], epochStep = epochLength) => {
+        const stub = {
+            name, epochLength, epochStep, computedRanges,
+            addEventListener: vi.fn(),
+            cancelTrendComputation: vi.fn(),
+            computeTrend: vi.fn().mockResolvedValue(undefined),
+            derivation: { type: 'amplitude' },
+            uncomputedWithin: (range: number[]) => uncomputedWithin(stub.computedRanges, range),
+        }
+        return stub
+    }
 
     test('the initial compute is aligned down to a whole epoch', () => {
         // A partial epoch computed as a whole one reports a value over less signal than it claims.
         const { internals } = makeLongRecording()
         const trend = trendStub('t', 5)
-        internals._setupTrend(trend, 47)
+        internals._signalCacheStatus = [0, 47]
+        internals._setupTrend(trend)
         expect(trend.computeTrend).toHaveBeenCalledWith([0, 45])
     })
 
     test('nothing is computed before a whole epoch is available', () => {
         const { internals } = makeLongRecording()
         const trend = trendStub('t', 5)
-        internals._setupTrend(trend, 4)
+        internals._signalCacheStatus = [0, 4]
+        internals._setupTrend(trend)
         expect(trend.computeTrend).not.toHaveBeenCalled()
     })
 
@@ -328,44 +335,48 @@ describe('_setupTrend and _extendTrendsToCache', () => {
         const { internals } = makeLongRecording()
         const first = trendStub('t', 5)
         const second = trendStub('t', 5)
-        internals._setupTrend(first, 10)
-        internals._setupTrend(second, 10)
+        internals._setupTrend(first)
+        internals._setupTrend(second)
         expect(internals._trends.get('t')).toBe(second)
         expect(first.cancelTrendComputation).toHaveBeenCalled()
     })
 
     test('extending computes only the span past what the trend already holds', () => {
         const { internals } = makeLongRecording()
-        const trend = trendStub('t', 5, 20)
+        const trend = trendStub('t', 5, [[0, 20]])
         internals._trends.set('t', trend)
-        internals._extendTrendsToCache(37)
+        internals._signalCacheStatus = [0, 37]
+        internals._extendTrendsToCache()
         expect(trend.computeTrend).toHaveBeenCalledWith([20, 35])
     })
 
     test('a trend already covering the cached span is left alone', () => {
         const { internals } = makeLongRecording()
-        const trend = trendStub('t', 5, 35)
+        const trend = trendStub('t', 5, [[0, 35]])
         internals._trends.set('t', trend)
-        internals._extendTrendsToCache(37)
+        internals._signalCacheStatus = [0, 37]
+        internals._extendTrendsToCache()
         expect(trend.computeTrend).not.toHaveBeenCalled()
     })
 
     test('overlapping epochs extend to the end of the last whole window', () => {
         // 3 s windows every 0.5 s: with 12.2 s cached the last whole window ends at 12.
         const { internals } = makeLongRecording()
-        const trend = trendStub('t', 3, 10, 0.5)
+        const trend = trendStub('t', 3, [[0, 10]], 0.5)
         internals._trends.set('t', trend)
-        internals._extendTrendsToCache(12.2)
+        internals._signalCacheStatus = [0, 12.2]
+        internals._extendTrendsToCache()
         expect(trend.computeTrend).toHaveBeenCalledWith([10, 12])
     })
 
     test('each trend is extended on its own epoch grid', () => {
         const { internals } = makeLongRecording()
-        const coarse = trendStub('coarse', 10, 0)
-        const fine = trendStub('fine', 2, 0)
+        const coarse = trendStub('coarse', 10)
+        const fine = trendStub('fine', 2)
         internals._trends.set('coarse', coarse)
         internals._trends.set('fine', fine)
-        internals._extendTrendsToCache(37)
+        internals._signalCacheStatus = [0, 37]
+        internals._extendTrendsToCache()
         expect(coarse.computeTrend).toHaveBeenCalledWith([0, 30])
         expect(fine.computeTrend).toHaveBeenCalledWith([0, 36])
     })
@@ -374,17 +385,38 @@ describe('_setupTrend and _extendTrendsToCache', () => {
         // 47 s in 5 s epochs: the last epoch starts at 45 and is partial. Stopping at the last whole epoch would
         // leave the trend short of the end of the recording for good, since no more signal arrives.
         const { internals } = makeLongRecording(47)
-        const trend = trendStub('t', 5, 45)
+        const trend = trendStub('t', 5, [[0, 45]])
         internals._trends.set('t', trend)
-        internals._extendTrendsToCache(47)
+        internals._signalCacheStatus = [0, 47]
+        internals._extendTrendsToCache()
         expect(trend.computeTrend).toHaveBeenCalledWith([45, 47])
     })
 
     test('a fully cached recording is computed to its end on setup', () => {
         const { internals } = makeLongRecording(12.2)
-        const trend = trendStub('t', 3, 0, 0.5)
-        internals._setupTrend(trend, 12.2)
+        const trend = trendStub('t', 3, [], 0.5)
+        internals._signalCacheStatus = [0, 12.2]
+        internals._setupTrend(trend)
         expect(trend.computeTrend).toHaveBeenCalledWith([0, 12.2])
+    })
+
+    test('a cache starting past the recording start is computed from its first whole epoch', () => {
+        // The view jumped into the recording, so the rolling cache holds 33-70 s; the epoch at 30-35 s is not whole.
+        const { internals } = makeLongRecording()
+        const trend = trendStub('t', 5)
+        internals._signalCacheStatus = [33, 70]
+        internals._setupTrend(trend)
+        expect(trend.computeTrend).toHaveBeenCalledWith([35, 70])
+    })
+
+    test('a range the cache skipped is computed once the cache holds it', () => {
+        // The view jumped from 100 s to 500 s and the trend was computed there; returning, the cache holds the gap.
+        const { internals } = makeLongRecording(1000)
+        const trend = trendStub('t', 5, [[0, 100], [500, 600]])
+        internals._trends.set('t', trend)
+        internals._signalCacheStatus = [80, 700]
+        internals._extendTrendsToCache()
+        expect(trend.computeTrend).toHaveBeenCalledWith([100, 500])
     })
 
     test('a computation that stopped short of its range is resumed after a pause, not at once', () => {
@@ -394,10 +426,10 @@ describe('_setupTrend and _extendTrendsToCache', () => {
             const { internals } = makeLongRecording()
             const trend = trendStub('t', 5)
             internals._signalCacheStatus = [0, 40]
-            internals._setupTrend(trend, 40)
+            internals._setupTrend(trend)
             expect(trend.computeTrend).toHaveBeenLastCalledWith([0, 40])
             const onComplete = trend.addEventListener.mock.calls.find(c => c[0] === 'trend-complete')![1] as () => void
-            trend.computedUpToSec = 25
+            trend.computedRanges = [[0, 25]]
             onComplete()
             expect(trend.computeTrend).toHaveBeenCalledTimes(1)
             vi.runAllTimers()
@@ -411,9 +443,9 @@ describe('_setupTrend and _extendTrendsToCache', () => {
         const { internals } = makeLongRecording()
         const trend = trendStub('t', 5)
         internals._signalCacheStatus = [0, 20]
-        internals._setupTrend(trend, 20)
+        internals._setupTrend(trend)
         const onComplete = trend.addEventListener.mock.calls.find(c => c[0] === 'trend-complete')![1] as () => void
-        trend.computedUpToSec = 20
+        trend.computedRanges = [[0, 20]]
         internals._signalCacheStatus = [0, 50]
         onComplete()
         expect(trend.computeTrend).toHaveBeenLastCalledWith([20, 50])
@@ -422,7 +454,8 @@ describe('_setupTrend and _extendTrendsToCache', () => {
     test('a fully cached recording shorter than one epoch still gets its single partial epoch', () => {
         const { internals } = makeLongRecording(4)
         const trend = trendStub('t', 5)
-        internals._setupTrend(trend, 4)
+        internals._signalCacheStatus = [0, 4]
+        internals._setupTrend(trend)
         expect(trend.computeTrend).toHaveBeenCalledWith([0, 4])
     })
 })
