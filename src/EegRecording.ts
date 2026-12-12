@@ -11,6 +11,7 @@ import {
     GenericBiosignalResource,
 } from '@epicurrents/core'
 import { AssetEvents, BiosignalResourceEvents } from '@epicurrents/core/events'
+import type { BufferRangeMove } from 'asymmetric-io-mutex'
 import { TrendService } from '@epicurrents/core/assets'
 import {
     calculateSignalOffsets,
@@ -921,6 +922,18 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
     }
 
     /**
+     * Forward a rearrange of the shared buffer to the trend worker. Its input views couple directly to the reader's
+     * region, but the trend service holds no managed allocation, so the memory manager does not reposition it.
+     * @param moves - The region moves of the rearrange, in 32-bit element indices.
+     * @returns Promise that settles once the trend worker has taken the moves; it never rejects.
+     */
+    protected _followRearrange (moves: BufferRangeMove[]) {
+        return this._trendService?.shiftInputPositions(moves).catch((e: unknown) => {
+            Log.error(`Forwarding buffer move to the trend worker failed: ${(e as Error)?.message ?? e}.`, SCOPE)
+        })
+    }
+
+    /**
      * Create and connect the dedicated trend service using the EDF reader's output SAB.
      * Trends require SharedArrayBuffer: `TrendProcessor` reads raw electrode signals
      * directly from the SAB. When that is unavailable the reason is logged once and kept in
@@ -1684,30 +1697,10 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
     }
 
     /**
-     * Subscribe to the two service properties the recording follows. Called once, when the service is created.
+     * Subscribe to the service property the recording follows. Called once, when the service is created.
      * @param service - The recording's service.
      */
     protected _watchService (service: BiosignalDataService) {
-        // Forward reader-buffer moves to the trend worker. The trend worker's input views couple
-        // directly to the reader's SAB region, but the trend service holds no managed allocation,
-        // so a memory-manager rearrange cannot reach it through the managed-services loop — the
-        // reader service announces its own move and the recording forwards it here.
-        service.onPropertyChange('bufferRange', (newValue, oldValue) => {
-            const newRange = newValue as number[] | null
-            const oldRange = oldValue as number[] | null
-            if (!this._trendService || !newRange || !oldRange) {
-                return
-            }
-            const delta = newRange[0] - oldRange[0]
-            if (!delta) {
-                return
-            }
-            this._trendService.shiftInputPositions([
-                { start: oldRange[0], end: oldRange[1], delta },
-            ]).catch((e: unknown) => {
-                Log.error(`Forwarding buffer move to the trend worker failed: ${(e as Error)?.message ?? e}.`, SCOPE)
-            })
-        }, this.id)
         // A memory-manager eviction (`freeBy` → `service.unload()`) tears the cache down without
         // passing through this resource's own release chain, so the service's not-ready dispatch
         // is the resource's only notification. Zero the cache status on it — resource state must

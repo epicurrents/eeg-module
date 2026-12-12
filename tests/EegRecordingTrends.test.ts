@@ -595,3 +595,37 @@ describe('overlapping epochs', () => {
         compute.mockRestore()
     })
 })
+
+// The trend worker reads the recording's signals through views of its own and holds no allocation, so the memory
+// manager does not reposition it. The manager holds the buffer seqlock until what the recording returns
+// here settles.
+describe('a rearrange of the shared buffer', () => {
+    type Following = { _followRearrange: (moves: unknown[]) => Promise<unknown> | undefined }
+    const MOVES = [{ start: 400, end: 900, delta: -399 }]
+
+    test('is passed on to the trend worker, and waited for', async () => {
+        const { internals } = makeRecording()
+        let taken = false
+        const shiftInputPositions = vi.fn(async () => {
+            await Promise.resolve()
+            taken = true
+            return true
+        })
+        internals._trendService = { shiftInputPositions }
+        await (internals as unknown as Following)._followRearrange(MOVES)
+        expect(shiftInputPositions).toHaveBeenCalledWith(MOVES)
+        expect(taken).toBe(true)
+    })
+
+    test('settles when the trend worker fails to take it', async () => {
+        const { internals } = makeRecording()
+        internals._trendService = { shiftInputPositions: vi.fn().mockRejectedValue(new Error('gone')) }
+        await expect((internals as unknown as Following)._followRearrange(MOVES)).resolves.toBeUndefined()
+    })
+
+    test('has nothing to wait for without a trend service', () => {
+        const { internals } = makeRecording()
+        internals._trendService = null
+        expect((internals as unknown as Following)._followRearrange(MOVES)).toBeUndefined()
+    })
+})
