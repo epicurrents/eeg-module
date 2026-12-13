@@ -130,6 +130,33 @@ describe('publishing montages', () => {
         expect(rec.montages).toHaveLength(1)
     })
 
+    test('makes a default montage from the template its entry gives, in the place of the entry', async () => {
+        vi.spyOn(EegMontage.prototype, 'mapChannels').mockImplementation(() => [])
+        vi.spyOn(EegMontage.prototype, 'setupServiceWithInputMutex').mockResolvedValue({ success: true } as never)
+        const { rec, internals } = makeRecording()
+        const template = {
+            name: 'house-avg',
+            label: 'House average',
+            electrodes: ['c3'],
+            groups: [{
+                name: 'left',
+                laterality: 's',
+                channels: [{ name: 'c3-av', label: 'C3-AV', active: 'c3', reference: { type: 'average' } }],
+            }],
+        } as unknown as BiosignalMontageGroupedTemplate
+        ;(internals._SETTINGS as Record<string, unknown>).defaultMontages = {
+            [SETUP]: [['rec', 'As recorded'], ['avg', 'Average reference', template], ['trv', 'Transverse']],
+        }
+        await (rec as unknown as { _applyDefaultMontages: () => Promise<void> })._applyDefaultMontages()
+        const names = rec.montages.map(m => m.name)
+        expect(names.slice(0, 3)).toEqual([`${SETUP}:rec`, `${SETUP}:avg`, `${SETUP}:trv`])
+        expect(rec.montages[1].label).toBe('Average reference')
+        const templates = internals._montageTemplates as Map<string, Map<string, unknown>>
+        // The template is registered under the entry's name, whatever its own, so a base named `avg` finds it.
+        expect(templates.get(SETUP)?.get('avg')).toEqual({ ...template, name: 'avg' })
+        expect(templates.get(SETUP)?.has('house-avg')).toBe(false)
+    })
+
     test('publishes nothing when the setup is missing', async () => {
         const { rec, publish } = makeRecording()
         expect(await rec.addMontage('nowhere:rec', 'As recorded', 'nowhere')).toBeNull()

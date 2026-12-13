@@ -1147,6 +1147,8 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
 
     /**
      * Find or create every default and extra montage of the recording's setups, appending the new ones to `created`.
+     * The default montages come first, in the order of the settings, each from the template its entry gives, under the
+     * entry's name, or else the module's template of that name; the module's extra montages follow.
      * @param created - Montages created and not yet published.
      */
     protected async _prepareDefaultMontages (created: EegMontage[]): Promise<void> {
@@ -1162,7 +1164,10 @@ export default class EegRecording extends GenericBiosignalResource implements Ee
                 setup.name as keyof EegModuleSettings['defaultMontages']
             ]
             for (const montage of montages || []) {
-                const template = EegRecording.DEFAULT_MONTAGES.get(name)?.montages[montage[0]]
+                // The montage is named by its entry, so the template is too: bases are looked up by template name.
+                const template = montage[2]
+                                 ? { ...montage[2], name: montage[0] }
+                                 : EegRecording.DEFAULT_MONTAGES.get(name)?.montages[montage[0]]
                 const newMontage = await this._prepareMontage(
                     `${setup.name}:${montage[0]}`, montage[1], setup, template, undefined, created
                 )
